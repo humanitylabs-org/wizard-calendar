@@ -134,10 +134,11 @@
     const mt = (month) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month, year: 'numeric' }).format(new Date(Date.UTC(y, m, 15)));
     setTitle(mt('long'), mt('short'), new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short' }).format(new Date(Date.UTC(y, m, 15))));
     const first = `${y}-${String(m + 1).padStart(2, '0')}-01`;
-    const lead = (civil(first).getUTCDay() + 6) % 7; // Monday first
+    const lead = (civil(first).getUTCDay() - firstDow() + 7) % 7; // the week-start day first (Monday unless issue 89's switch)
     const start = addDays(first, -lead);
     const tk = todayKey();
-    let html = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="wd">${d}</div>`).join('');
+    const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    let html = names.map((_, i) => names[(i + firstDow()) % 7]).map((d) => `<div class="wd">${d}</div>`).join('');
     for (let i = 0; i < 42; i++) {
       const k = addDays(start, i);
       const c = civil(k);
@@ -214,7 +215,13 @@
   }
 
   // ---- Day / Week time grid ----
-  const weekStart = (k) => addDays(k, -((civil(k).getUTCDay() + 6) % 7)); // Monday first
+  // Whole weeks (issue 89, switch google-week): Week has only ‹ › and they move a whole week, and a week starts on the
+  // owner's week-start day (Settings > Week starts on, kept on the box; Sunday when never chosen). Switch off: Monday
+  // first and the rolling Week below, as before.
+  const wholeWeeks = () => switchOn('google-week');
+  let weekPref = 'sunday';
+  const firstDow = () => wholeWeeks() && weekPref === 'sunday' ? 0 : 1; // getUTCDay() of a week's first day
+  const weekStart = (k) => addDays(k, -((civil(k).getUTCDay() - firstDow() + 7) % 7));
   // Week view is a rolling 7 days: wkDow is its first weekday (0 = Monday … 6 = Sunday). The one-day buttons move it;
   // 7-day steps, swipes, Today and view switches keep it, so a Tuesday–Monday week stays one until stepped back.
   let wkDow = 0;
@@ -225,10 +232,11 @@
   // 3 Day (issue 47) starts on the selected day (or today) and moves with the same rule; d3 is its first day.
   let d3 = null;
   const start3 = () => { if (!d3 || sel < d3 || sel > addDays(d3, 2)) d3 = sel; return d3; };
-  const spanStart = () => mode === '3day' ? start3() : rollStart(sel);
+  const spanStart = () => mode === '3day' ? start3() : wholeWeeks() ? weekStart(sel) : rollStart(sel);
   function stepWeek(n) {
+    if (mode === 'week' && wholeWeeks()) n = n < 0 ? -7 : 7; // no one-day steps: every Week move is a whole week
     const ws = addDays(spanStart(), n), we = addDays(ws, SPAN[mode] - 1), tk = todayKey();
-    if (mode === '3day') d3 = ws; else wkDow = dowMon(ws);
+    if (mode === '3day') d3 = ws; else if (!wholeWeeks()) wkDow = dowMon(ws);
     let k = addDays(sel, n);
     if (tk >= ws && tk <= we) k = tk; else if (k < ws) k = ws; else if (k > we) k = we;
     sel = k; needScroll = true; renderTime(); ensureRange();
@@ -384,6 +392,13 @@
     // 3 Day: ‹ › move three days (issue 47).
     if (mode === '3day') {
       for (const [sel3, l] of [['[data-prev]', 'Back 3 days'], ['[data-next-month]', 'Forward 3 days']]) { $(sel3).setAttribute('aria-label', l); $(sel3).title = l; }
+      for (const b of document.querySelectorAll('[data-step], [data-unit]')) b.hidden = true;
+      $('[data-go]').classList.remove('is-week');
+      return;
+    }
+    // Week with whole weeks (issue 89): only ‹ ›, each a whole week, like Google Calendar.
+    if (mode === 'week' && wholeWeeks()) {
+      for (const [s, l] of [['[data-prev]', 'Previous week'], ['[data-next-month]', 'Next week']]) { $(s).setAttribute('aria-label', l); $(s).title = l; }
       for (const b of document.querySelectorAll('[data-step], [data-unit]')) b.hidden = true;
       $('[data-go]').classList.remove('is-week');
       return;
@@ -765,8 +780,29 @@
       const r = await fetch(new URL('api/switches', location.href).pathname, { cache: 'no-store', headers: SW_HEAD });
       if (r.ok) switches = (await r.json()).switches || [];
     } catch { /* keep the last known switches (off by default) */ }
+    const wasPref = weekPref;
+    if (wholeWeeks()) await loadPrefs();
     placeChrome();
-    if (was !== JSON.stringify(switches) && doc && mode !== 'month') renderTime();
+    if ((was !== JSON.stringify(switches) || wasPref !== weekPref) && doc) { applyMode(); renderView(); }
+  }
+  async function loadPrefs() {
+    try {
+      const r = await fetch(new URL('api/prefs', location.href).pathname, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } });
+      const d = r.ok ? await r.json() : null;
+      if (d && ['sunday', 'monday'].includes(d.weekStart)) weekPref = d.weekStart;
+    } catch { /* keep the last known choice (Sunday by default) */ }
+  }
+  // Settings > Week starts on (issue 89): shown while the google-week switch is on.
+  const weekStartBox = () => wholeWeeks() ? `<h3 class="wcs-h">Week starts on</h3><label class="field">First day of the week in Week and Month<select data-week-start aria-label="Week starts on">${['sunday', 'monday'].map((d) => `<option value="${d}"${d === weekPref ? ' selected' : ''}>${d[0].toUpperCase() + d.slice(1)}</option>`).join('')}</select></label>` : '';
+  async function setWeekStart(selEl) {
+    selEl.disabled = true;
+    try {
+      const d = await livePost('api/prefs', { weekStart: selEl.value });
+      weekPref = d.weekStart;
+      if (doc) renderView();
+      say(`Weeks start on ${weekPref[0].toUpperCase() + weekPref.slice(1)}.`, true);
+    } catch (e) { selEl.value = weekPref; say(e.message); }
+    finally { selEl.disabled = false; }
   }
   async function toggleSwitch(btn) {
     const id = btn.dataset.switch, on = !switchOn(id);
@@ -776,7 +812,8 @@
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error || `Request failed (${r.status})`);
       switches = d.switches || switches;
-      placeChrome(); if (doc) render();
+      if (wholeWeeks()) await loadPrefs();
+      placeChrome(); if (doc) { applyMode(); render(); }
       if (sheetOpen) openCals();
     } catch (e) { btn.disabled = false; say(e.message); }
   }
@@ -789,7 +826,7 @@
     const list = (doc?.calendars || []).filter(c => !c.live && !c.readOnly).map(c => `<button class="cal${c.hidden ? ' off' : ''}" data-vis="${esc(c.id)}" role="switch" aria-checked="${!c.hidden}"><i style="background:${esc(c.color)}"></i><span class="nm">${esc(c.name)}<small>${c.hidden ? 'Hidden' : `${c.count} events`}</small></span><span class="sw"></span></button>`).join('');
     const sources = (doc?.connected || []).map(source => `<div class="source"><span class="nm">${esc(source.name)}<small>${source.error ? esc(source.error) : source.lastSyncedAt ? `Updated ${esc(fmtSynced(source.lastSyncedAt))}` : 'Google iCal'}</small></span><button class="remove" data-remove-source="${esc(source.id)}">Remove</button></div>`).join('');
     const sync = (doc?.connected || []).length ? `<div class="sync"><span>${doc?.syncedAt ? `Updated ${esc(fmtSynced(doc.syncedAt))}` : 'Not updated yet'}</span><button class="btn" data-sync>Sync now</button></div>` : '';
-    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${remindersBox()}${localSettings()}
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${weekStartBox()}${remindersBox()}${localSettings()}
       <h3 class="wcs-h">Private iCal links</h3><p class="note">Read-only. Anyone with the link can read that calendar, so it stays private on this Wizard.</p>${sync}${sources}
       <label class="field">Calendar name<input type="text" data-source-name maxlength="300" autocomplete="off" placeholder="Personal"></label><label class="field">Google iCal link<input type="text" data-source-url maxlength="4096" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://calendar.google.com/…/basic.ics"></label><button class="btn" data-add-source>Add link</button>
       ${list ? `<h3 class="wcs-h">Shown calendars</h3>${list}` : ''}
@@ -960,6 +997,7 @@
 
   document.addEventListener('change', async event => {
     if (event.target.matches('[data-local-level]')) return setLocalLevel(event.target);
+    if (event.target.matches('[data-week-start]')) return setWeekStart(event.target);
     if (event.target.matches('[data-rem-minutes]')) { const v = event.target.value; return changeReminders(event.target, { minutes: v === 'none' ? null : +v }); }
     if (event.target.matches('[data-local-import]')) return importIcs(event.target);
     if (!event.target.matches('[data-import]')) return;
