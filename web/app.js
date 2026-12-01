@@ -132,7 +132,7 @@
   function renderGrid() {
     const [y, m] = view;
     const mt = (month) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month, year: 'numeric' }).format(new Date(Date.UTC(y, m, 15)));
-    setTitle(mt('long'), mt('short'));
+    setTitle(mt('long'), mt('short'), new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short' }).format(new Date(Date.UTC(y, m, 15))));
     const first = `${y}-${String(m + 1).padStart(2, '0')}-01`;
     const lead = (civil(first).getUTCDay() + 6) % 7; // Monday first
     const start = addDays(first, -lead);
@@ -188,10 +188,18 @@
   }
 
   // The bar title: the long form, plus a short one that narrow windows show (CSS) so the arrows and title share one line.
-  function setTitle(long, short) {
+  // A third, shortest form ("Dec–Jan", "30 Dec") takes over whenever the shown one would be cut (issue 86), so the
+  // month is always readable on a phone; fitTitle() re-checks it whenever the bar changes size.
+  function setTitle(long, short, tiny) {
     const t = $('[data-month]');
-    t.innerHTML = `<span class="wc-tl">${esc(long)}</span><span class="wc-ts" aria-hidden="true">${esc(short)}</span>`;
+    t.innerHTML = `<span class="wc-tl">${esc(long)}</span><span class="wc-ts" aria-hidden="true">${esc(short)}</span><span class="wc-tx" aria-hidden="true">${esc(tiny || short)}</span>`;
     t.setAttribute('aria-label', `${long}. Jump to today`);
+    fitTitle();
+  }
+  function fitTitle() {
+    const t = $('[data-month]');
+    t.classList.remove('wc-tight');
+    if (t.scrollWidth > t.clientWidth + 1) t.classList.add('wc-tight');
   }
 
   // ---- Day / Week time grid ----
@@ -295,11 +303,12 @@
       const long = a.getUTCMonth() === b.getUTCMonth() ? mo(a, 1) : `${mo(a)} – ${mo(b)} ${b.getUTCFullYear()}`;
       // Narrow windows show a short title ("Nov", "Oct–Nov") so the week and day arrows fit beside it on one line.
       const yr = b.getUTCFullYear() === +tk.slice(0, 4) ? '' : ` ${b.getUTCFullYear()}`;
-      const short = (a.getUTCMonth() === b.getUTCMonth() ? mo(a) : `${mo(a)}–${mo(b)}`) + yr;
-      setTitle(long, short);
+      const tiny = a.getUTCMonth() === b.getUTCMonth() ? mo(a) : `${mo(a)}–${mo(b)}`;
+      setTitle(long, tiny + yr, tiny);
     } else {
       const yr = sel.slice(0, 4) === tk.slice(0, 4) ? '' : ` ${sel.slice(0, 4)}`;
-      setTitle(fmtC(sel, { weekday: 'short', day: 'numeric', month: 'long' }) + yr, fmtC(sel, { weekday: 'short', day: 'numeric', month: 'short' }) + yr);
+      setTitle(fmtC(sel, { weekday: 'short', day: 'numeric', month: 'long' }) + yr, fmtC(sel, { weekday: 'short', day: 'numeric', month: 'short' }) + yr,
+        fmtC(sel, { day: 'numeric', month: 'short' }));
     }
 
     // Day heads: Week → tap opens that day; Day → week strip to hop between days.
@@ -1480,6 +1489,8 @@
   setInterval(() => { renderTodayBtn(); if (doc && mode !== 'month') renderTime(); }, 60e3);
   // Window resized (phone rotated, window tiled/maximised): refit the hour height.
   new ResizeObserver(() => { if (doc && mode !== 'month' && fitHour() !== HOUR) renderTime(); }).observe($('[data-tbody]'));
+  // The bar's room changes with the window and the presentation (full screen): keep the title whole (issue 86).
+  new ResizeObserver(() => fitTitle()).observe($('.bar'));
   WizardApp.theme.onChange(() => { if (doc) render(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadSwitches(); load(false).catch(() => {}); } });
   window.addEventListener('focus', () => { loadSwitches(); });
