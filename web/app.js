@@ -196,10 +196,21 @@
     t.setAttribute('aria-label', `${long}. Jump to today`);
     fitTitle();
   }
+  // Steps down long/short -> shortest -> shortest in a smaller font until the shown text fits the room it gets (measured
+  // in fractional pixels: a 1 px rounding is enough for an ellipsis).
   function fitTitle() {
     const t = $('[data-month]');
-    t.classList.remove('wc-tight');
-    if (t.scrollWidth > t.clientWidth + 1) t.classList.add('wc-tight');
+    const fits = () => {
+      const span = [...t.children].find((c) => c.getClientRects().length);
+      if (!span) return true;
+      const cs = getComputedStyle(t);
+      const room = t.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+      return span.getBoundingClientRect().width <= room + 0.01;
+    };
+    t.classList.remove('wc-tight', 'wc-small');
+    if (fits()) return;
+    t.classList.add('wc-tight');
+    if (!fits()) t.classList.add('wc-small');
   }
 
   // ---- Day / Week time grid ----

@@ -13,7 +13,7 @@ const {chromium} = require('playwright');
 const path = require('node:path'), assert = require('node:assert/strict');
 const base = process.env.CALENDAR_URL || 'http://127.0.0.1:18986';
 const shots = process.env.SHOTS_DIR || '';
-const WIDTHS = (process.env.WIDTHS || '320,360,375,393,412,415,430').split(',').map(Number);
+const WIDTHS = (process.env.WIDTHS || '320,330,340,344,350,360,375,393,412,415,430').split(',').map(Number);
 const MODES = ['day', '3day', 'week', 'month'];
 (async () => {
   const browserPath = process.env.BROWSER_PATH;
@@ -42,7 +42,10 @@ const MODES = ['day', '3day', 'week', 'month'];
         const bar = document.querySelector('.bar');
         const vis = [...bar.querySelectorAll('button')].filter((b) => getComputedStyle(b).display !== 'none' && !b.hidden && b.getBoundingClientRect().width > 0);
         const arrows = [...document.querySelectorAll('.wc-go .nav')].filter((b) => !b.hidden && b.getBoundingClientRect().width > 0);
+        const cs = getComputedStyle(t);
+        const room = t.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
         return {
+          room, ellipsis: cs.textOverflow,
           text: shown ? shown.textContent : '', title: r(t), textW: shown ? shown.getBoundingClientRect().width : 0,
           titleScroll: t.scrollWidth, titleClient: t.clientWidth, lines: shown ? Math.round(shown.getBoundingClientRect().height / parseFloat(getComputedStyle(shown).lineHeight || 20)) : 0,
           arrows: arrows.map(r), barBtns: [...bar.querySelectorAll(':scope > .nav')].filter((b) => getComputedStyle(b).display !== 'none' && !b.hidden).map(r),
@@ -52,7 +55,8 @@ const MODES = ['day', '3day', 'week', 'month'];
       const tag = `${scheme} ${pres} ${width}px ${mode} "${m.text}"`;
       const ok = (cond, what) => { checks++; if (!cond) fails.push(`${tag}: ${what}`); };
       ok(m.text.length > 0, 'title has text');
-      ok(m.titleScroll <= m.titleClient + 1, `title cut: needs ${m.titleScroll}px, has ${m.titleClient}px`);
+      // Fractional pixels: the text's own width against the room it gets (a 1 px shortfall already shows an ellipsis).
+      ok(m.textW <= m.room + 0.01, `title cut: needs ${m.textW.toFixed(2)}px, has ${m.room.toFixed(2)}px`);
       ok(m.title.w >= 24, `title only ${m.title.w.toFixed(1)}px wide`);
       ok(m.title.h <= 48, `title wraps (${m.title.h}px tall)`);
       for (const a of m.arrows) ok(a.w >= 40 - 0.5 && a.h >= 44 - 0.5, `arrow ${a.w.toFixed(1)}x${a.h.toFixed(1)}`);
@@ -61,7 +65,7 @@ const MODES = ['day', '3day', 'week', 'month'];
       const all = [...m.arrows, ...m.barBtns, m.title];
       ok(all.every((b) => b.r <= m.vw + 0.5 && b.x >= -0.5), 'a bar control spills off screen');
       ok(Math.max(...m.tops) - Math.min(...m.tops) < 4, 'bar wraps to two rows');
-      if (shots && (width === 412)) await page.screenshot({path: path.join(shots, `${scheme}-${pres}-${width}-${mode}.png`), clip: {x: 0, y: 0, width, height: 260}});
+      if (shots && (width === 412 || width === 344 || width === 320)) await page.screenshot({path: path.join(shots, `${scheme}-${pres}-${width}-${mode}.png`), clip: {x: 0, y: 0, width, height: 260}});
     }
     await context.close();
   }

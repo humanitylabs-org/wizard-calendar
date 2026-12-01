@@ -383,6 +383,7 @@ a { color: var(--violet-2); }
 .wc-go .month .wc-tx { display: none; }
 .wc-go .month.wc-tight .wc-tl, .wc-go .month.wc-tight .wc-ts { display: none; }
 .wc-go .month.wc-tight .wc-tx { display: inline; }
+.wc-go .month.wc-tight.wc-small { font-size: .8125rem; padding-left: 0; padding-right: 0; }
 .tabs .tab-set { flex: 1; min-width: 0; display: flex; gap: 6px; }
 
 /* 0.3.6 Friendly + mobile pass. The event count is read to screen readers only (the calendar shows the events);
@@ -415,8 +416,9 @@ a { color: var(--violet-2); }
   .foot .lnk { display: inline-block; min-height: 44px; padding: 0 6px; line-height: 44px; }
   .hello .lnk { min-height: 44px; }
 }
-/* Smallest phones (under 340 px): a little less spacing and 40 px Today/Settings so the title keeps its room (issue 86). */
-@container wcapp (max-width: 339px) {
+/* Small phones (under 360 px, e.g. a 344 px fold cover screen): a little less spacing and 40 px Today/Settings so the
+   title keeps its room (issue 86). */
+@container wcapp (max-width: 359px) {
   .bar { gap: 2px; padding-left: 4px; padding-right: 4px; }
   .bar > .nav { width: 40px; }
   .wc-go.is-week .month { font-size: .9375rem; padding: 4px 0; }
