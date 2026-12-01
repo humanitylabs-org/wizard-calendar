@@ -271,8 +271,10 @@ a { color: var(--violet-2); }
 .wc-layer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; border-bottom: 1px solid var(--line); }
 .wc-layer-bar .wz-button { min-height: 40px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line-2); color: var(--ink); font-weight: 600; }
 .wc-frame { flex: 1; width: 100%; border: 0; }
-/* Wizard full screen puts its Exit pill over the top-right corner. */
-html[data-presentation="immersive"] .bar { padding-right: 170px; }
+/* Wizard full screen puts its Exit pill over the top-right corner. Only the desktop shell has that pill (a mouse, or a
+   wide window); a phone shows apps full screen with nothing there, so it keeps the whole bar (issue 86). */
+@media (pointer: fine) { html[data-presentation="immersive"] .bar { padding-right: 170px; } }
+@container wcapp (min-width: 560px) { html[data-presentation="immersive"] .bar { padding-right: 170px; } }
 /* Nothing connected yet: only the welcome and Settings. */
 .app.is-empty .tg, .app.is-empty .scroll, .app.is-empty .tabs, .app.is-empty [data-prev], .app.is-empty [data-next-month], .app.is-empty .month, .app.is-empty [data-today-btn], .app.is-empty .wc-go { display: none !important; }
 
@@ -376,7 +378,12 @@ html[data-presentation="immersive"] .bar { padding-right: 170px; }
 @media (pointer: coarse) { .wc-go .nav { min-width: 44px; height: 44px; } }
 /* Phone width: the four Week arrows abut (no dead space between them), 40 wide x 44 tall, so the title keeps one line. */
 @container wcapp (max-width: 419px) { .wc-go.is-week .nav { min-width: 40px; padding: 0 4px; } }
-@container wcapp (max-width: 379px) { .wc-go.is-week .nav { min-width: 36px; padding: 0 2px; } .bar > .nav { width: 36px; } }
+@container wcapp (max-width: 379px) { .wc-go.is-week .nav { padding: 0 2px; } .bar > .nav { width: 36px; } }
+/* Shortest title ("Dec–Jan", "30 Dec"): app.js fitTitle() switches to it whenever the shown title would be cut (issue 86). */
+.wc-go .month .wc-tx { display: none; }
+.wc-go .month.wc-tight .wc-tl, .wc-go .month.wc-tight .wc-ts { display: none; }
+.wc-go .month.wc-tight .wc-tx { display: inline; }
+.wc-go .month.wc-tight.wc-small { font-size: .8125rem; padding-left: 0; padding-right: 0; }
 .tabs .tab-set { flex: 1; min-width: 0; display: flex; gap: 6px; }
 
 /* 0.3.6 Friendly + mobile pass. The event count is read to screen readers only (the calendar shows the events);
@@ -408,6 +415,13 @@ html[data-presentation="immersive"] .bar { padding-right: 170px; }
   .ev-form .check { min-height: 44px; margin-top: 4px; }
   .foot .lnk { display: inline-block; min-height: 44px; padding: 0 6px; line-height: 44px; }
   .hello .lnk { min-height: 44px; }
+}
+/* Small phones (under 360 px, e.g. a 344 px fold cover screen): a little less spacing and 40 px Today/Settings so the
+   title keeps its room (issue 86). */
+@container wcapp (max-width: 359px) {
+  .bar { gap: 2px; padding-left: 4px; padding-right: 4px; }
+  .bar > .nav { width: 40px; }
+  .wc-go.is-week .month { font-size: .9375rem; padding: 4px 0; }
 }
 
 /* ---- Compact top bar (switch compact-header, off by default; issue 20) ----
