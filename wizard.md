@@ -32,7 +32,8 @@ view:
     dist: web
 provides: [calendar-viewing, calendar-import, calendar]
 system: false
-uses: [mail-calendar, wizard-google, wizard-microsoft, connected-accounts]
+# notifications: reminders before events go to the Notifications app (switch reminders, wizard-os#1198).
+uses: [mail-calendar, wizard-google, wizard-microsoft, connected-accounts, notifications]
 needs: []
 health: /healthz
 owner_proof: hmac-v1   # wizard-os#133: switch calls need the signed owner proof once the box turns owner proof on

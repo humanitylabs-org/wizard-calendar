@@ -169,6 +169,12 @@ def _iso(value, all_day):
         return raw + 'Z'
 
 
+def _reminders(value):
+    if not isinstance(value, list):
+        return None
+    return sorted({m for m in value if type(m) is int and 0 <= m <= 40320})[:5]
+
+
 class Live:
     def __init__(self, sources, clock=time.time, grants_file=None):
         self.grants = Grants(grants_file)
@@ -232,6 +238,8 @@ class Live:
             'title': str(e.get('title') or '(No title)')[:300], 'start': start or '', 'end': end or start or '', 'allDay': all_day,
             'location': str(e.get('location') or '')[:300], 'description': str(e.get('description') or '')[:4000],
             'guests': guests, 'meet': meet if isinstance(meet, str) and meet.startswith('https://') else '', 'link': link,
+            # The event's own reminders (contract 1.7, wizard-os#1198): minutes before the start; None = unknown.
+            'reminders': _reminders(e.get('reminders')),
             'live': {'account': account['key'], 'calendar_id': str(e.get('calendar_id') or 'primary'), 'id': str(e['id']),
                      'is_organizer': bool(e.get('is_organizer')), 'my_response': str(e.get('my_response') or 'none'),
                      'invited': bool(people) and not e.get('is_organizer'), 'recurring': bool(e.get('recurring')),
