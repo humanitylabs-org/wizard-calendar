@@ -1455,7 +1455,10 @@
   // A reminder's tap (wizard-os#1198) opens Calendar at #event=<id>&day=<date>: that day, with the event open.
   function readLink() {
     const h = new URLSearchParams(location.hash.slice(1));
-    const day = /^\d{4}-\d{2}-\d{2}$/.test(h.get('day') || '') ? h.get('day') : null, ev = h.get('event');
+    // The day is rebuilt from its numbers, so nothing from the address reaches the page as text.
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(h.get('day') || ''), ev = h.get('event');
+    const day = m && Number(m[2]) >= 1 && Number(m[2]) <= 12 && Number(m[3]) >= 1 && Number(m[3]) <= 31
+      ? `${Number(m[1])}-${pad(Number(m[2]))}-${pad(Number(m[3]))}` : null;
     if (!day && !ev) return null;
     try { history.replaceState(null, '', location.pathname + location.search); } catch { /* keep the hash */ }
     return { day, ev };
