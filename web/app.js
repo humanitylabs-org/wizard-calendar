@@ -23,6 +23,81 @@
   let range = null, loading = null; // the loaded live window [from, to)
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // ---- tappable Where and Notes (issue 81): web links, map pins, emails and phone numbers in an event's text become
+  // links that open outside the Wizard frame. Text is escaped first-class: only the detected links become anchors,
+  // and an href is only ever http(s), mailto or tel. Bounded quantifiers only (no catastrophic backtracking). ----
+  const LINK_RE = /(\bhttps?:\/\/[^\s<>"']{1,2000})|(\bwww\.[^\s<>"']{1,2000})|(\b(?:maps\.app\.goo\.gl|goo\.gl\/maps|maps\.google\.com)\/[^\s<>"']{0,2000})|(\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}[a-z])|(\+?\(?\d[\d ().-]{5,20}\d)/gi;
+  const DATE_LIKE = /^(\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}[:.]\d{2}\s*-\s*\d{1,2}[:.]\d{2})$/;
+  const anchor = (href, label) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
+  const safeHref = (h) => { try { const u = new URL(h); return /^(https?|mailto|tel):$/.test(u.protocol) ? String(h).trim() : ''; } catch { return ''; } };
+  // Trailing punctuation belongs to the sentence, not the link ("see https://x.com/a." links x.com/a).
+  function trimTail(s) {
+    let t = s;
+    for (;;) {
+      const c = t.slice(-1);
+      if (/[.,;:!?'"\]}>]/.test(c)) t = t.slice(0, -1);
+      else if (c === ')' && (t.match(/\(/g) || []).length < (t.match(/\)/g) || []).length) t = t.slice(0, -1);
+      else return t;
+    }
+  }
+  function phoneHref(raw) {
+    const t = raw.trim(), digits = t.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15 || DATE_LIKE.test(t)) return '';
+    if (!t.startsWith('+') && !/[ ().-]/.test(t)) return ''; // a bare run of digits is an id, not a phone number
+    return 'tel:' + (t.startsWith('+') ? '+' : '') + digits;
+  }
+  function linkify(text) {
+    const s = String(text ?? '');
+    let out = '', at = 0;
+    for (const m of s.matchAll(LINK_RE)) {
+      let raw = m[0], href = '';
+      if (m[1] || m[2] || m[3]) { raw = trimTail(raw); href = safeHref(m[1] ? raw : 'https://' + raw); }
+      else if (m[4]) href = 'mailto:' + raw;
+      else { raw = raw.replace(/[ (.-]+$/, ''); href = phoneHref(raw); }
+      if (!href || !raw) continue;
+      out += esc(s.slice(at, m.index)) + anchor(href, raw);
+      at = m.index + raw.length;
+    }
+    return out + esc(s.slice(at));
+  }
+  // Google sends descriptions as HTML: keep its <a href> links (with their label) and line breaks, drop the rest of
+  // the markup. Parsed inert by DOMParser (no scripts run, nothing loads). Typed notes on this Wizard stay plain text.
+  function notesHtml(e) {
+    const d = String(e.description || '');
+    if (!d) return '';
+    if (e.live?.local || !/<\/?[a-z][^>]{0,500}>|&[a-z#0-9]{2,8};/i.test(d)) return linkify(d);
+    const body = new DOMParser().parseFromString(d, 'text/html').body;
+    let out = '', text = '';
+    const flush = () => { out += linkify(text); text = ''; };
+    const walk = (n) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) { text += c.nodeValue; continue; }
+        if (c.nodeType !== 1) continue;
+        const tag = c.tagName;
+        if (tag === 'BR') { text += '\n'; continue; }
+        if (tag === 'SCRIPT' || tag === 'STYLE') continue;
+        const href = tag === 'A' ? safeHref(c.getAttribute('href') || '') : '';
+        if (href) { flush(); out += anchor(href, c.textContent || href); continue; }
+        if (/^(P|DIV|LI|TR|H\d)$/.test(tag) && text && !text.endsWith('\n')) text += '\n';
+        walk(c);
+        if (/^(P|DIV|LI|TR|H\d)$/.test(tag) && !text.endsWith('\n')) text += '\n';
+      }
+    };
+    walk(body); text = text.replace(/\n+$/, ''); flush();
+    return out;
+  }
+  // The place an event's Where opens: a pasted link as-is, otherwise directions in Google Maps (the Map button).
+  function placeHref(loc) {
+    const l = String(loc || '').trim();
+    if (!l) return '';
+    if (/^(https?:\/\/|www\.|maps\.app\.goo\.gl\/|goo\.gl\/maps|maps\.google\.com\/)\S*$/i.test(l)) {
+      const h = safeHref(/^https?:/i.test(l) ? l : 'https://' + l);
+      if (h) return h;
+    }
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(l)}`;
+  }
+  // Where: the whole value opens the place; a value that holds a link (e.g. "Zoom: https://…") links that instead.
+  const whereHtml = (loc) => (/https?:\/\/|\bwww\./i.test(loc) ? linkify(loc) : anchor(placeHref(loc), loc));
   const keyFmt = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
   const dayKey = (d) => keyFmt().format(d);
   const civil = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d, 12)); };
@@ -368,15 +443,15 @@
       const a = dayKey(new Date(e.start)), b = dayKey(new Date(new Date(e.end) - 1));
       when = `${fmtC(a, { weekday: 'long', day: 'numeric', month: 'long' })} · ${fmtT(e.start)} – ${b !== a ? fmtC(b, { day: 'numeric', month: 'short' }) + ' ' : ''}${fmtT(e.end)}`;
     }
-    const maps = e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : '';
-    const desc = e.description ? e.description.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '') : '';
+    const maps = placeHref(e.location);
+    const desc = notesHtml(e);
     $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>${esc(e.title)}</h2>
       <div class="row"><span class="k">When</span><span class="v">${when}</span></div>
       <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(e.color)}"></i>${esc(cal?.name || '')}</span></div>
-      ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${esc(e.location)}</span></div>` : ''}
+      ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${whereHtml(e.location)}</span></div>` : ''}
       ${e.attendees ? `<div class="row"><span class="k">Guests</span><span class="v">${e.attendees}</span></div>` : ''}
       ${e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
-      ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${esc(desc)}</span></div>` : ''}
+      ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${desc}</span></div>` : ''}
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">Join Meet</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
@@ -585,7 +660,7 @@
       const facts = [['Calendar', cal?.name || s.email], s.location && ['Where', s.location], s.attendees?.length && ['Guests', s.attendees.join(', ')],
         s.description && ['Notes', s.description], ev && s.action !== 'create' && ['Now', evWhen(ev)]].filter(Boolean);
       return `<div class="wcs-sgi" data-sg-row="${esc(sgKey(s))}"><b>${esc(sgTitle(s))}</b><span class="wcs-sgi-when">${esc(sgSub(s))}</span>
-        ${facts.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('')}
+        ${facts.map(([k, v]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">${k === 'Where' ? whereHtml(v) : k === 'Notes' ? linkify(v) : esc(v)}</span></div>`).join('')}
         <div class="wcs-sg-acts"><button class="wcs-btn" data-sg-dismiss="${esc(sgKey(s))}">Dismiss</button><button class="wcs-btn wcs-primary" data-sg-approve="${esc(sgKey(s))}">Approve</button></div></div>`;
     }).join('');
     $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>Suggestions</h2>
