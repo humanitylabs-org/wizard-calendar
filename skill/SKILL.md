@@ -36,3 +36,8 @@ iCal links. `POST /api/import` replaces the visible snapshot after validation; a
 replacing user data. Saved iCal sources remain and return on the next refresh. Preserve the
 app-data volume on upgrade or uninstall unless explicit deletion was approved; it contains
 the private source configuration. Never reuse another person's account, feed or credentials.
+
+Reminders before events (switch `reminders`, off by default): when it is on, Calendar itself sends a notification
+through the Notifications app a few minutes before each event (the event's own reminder, else the owner's default),
+listed under Calendar there. Don't set up your own reminders or scheduled jobs for calendar events on top of it; the
+owner changes the default or turns them off in Calendar > Settings > Reminders.

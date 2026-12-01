@@ -499,14 +499,60 @@ class _Event:
     link: str
     meet: str
     status: str
+    alarms: list | None = None  # minutes before the start of each VALARM (None: the event has none)
+
+
+_DURATION = re.compile(r'([+-]?)P(?:(\d{1,4})W)?(?:(\d{1,4})D)?(?:T(?:(\d{1,5})H)?(?:(\d{1,6})M)?(?:(\d{1,8})S)?)?')
+MAX_ALARM_MINUTES = 40320  # four weeks
+
+
+def _alarm_minutes(params, value, start, default_zone):
+    """A VALARM TRIGGER -> minutes before the event's start, or None when Calendar can't use it (after the start,
+    relative to the end, or too far ahead)."""
+    value = value.strip()
+    if params.get('VALUE', '').upper() == 'DATE-TIME':
+        if not isinstance(start, dt.datetime):
+            return None
+        try:
+            when = _temporal(value, params, default_zone)
+        except ValueError:
+            return None
+        if not isinstance(when, dt.datetime):
+            return None
+        minutes = (start - when).total_seconds() / 60
+    else:
+        m = _DURATION.fullmatch(value.upper())
+        if not m or params.get('RELATED', 'START').upper() != 'START' or not any(m.groups()[1:]):
+            return None
+        w, d, h, mi, se = (int(x or 0) for x in m.groups()[1:])
+        total = (((w * 7 + d) * 24 + h) * 60 + mi) + se / 60
+        minutes = total if m.group(1) == '-' else -total
+    if minutes < 0 or minutes > MAX_ALARM_MINUTES:
+        return None
+    return int(round(minutes))
 
 
 def _events(payload: bytes, default_zone: ZoneInfo) -> list[_Event]:
     records, current = [], None
     date_values = 0
+    alarm, alarms = None, None
     for line in _unfold(payload):
         upper = line.upper()
+        # Reminders (wizard-os#1198): a VALARM inside an event keeps its own properties (its DESCRIPTION is not the
+        # event's); Calendar reads its TRIGGER.
+        if current is not None and upper == 'BEGIN:VALARM':
+            alarm = []
+            continue
+        if alarm is not None:
+            if upper == 'END:VALARM':
+                if len(alarms or []) < 10:
+                    alarms = (alarms or []) + [alarm[:20]]
+                alarm = None
+            elif len(alarm) < 50:
+                alarm.append(_property(line))
+            continue
         if upper == 'BEGIN:VEVENT':
+            alarms = None
             if current is not None:
                 raise ValueError('Google iCal contains nested events')
             current = []
@@ -554,6 +600,18 @@ def _events(payload: bytes, default_zone: ZoneInfo) -> list[_Event]:
                     if start is not None and isinstance(exclusion, dt.datetime) != isinstance(start, dt.datetime):
                         raise ValueError('Google iCal EXDATE must match the event date type')
                     exdates.add(_occ_key(exclusion))
+            reminders = None
+            if alarms is not None:
+                reminders = set()
+                for rows in alarms[:10]:
+                    names = {name: (params, value) for name, params, value in rows}
+                    if names.get('ACTION', ({}, 'DISPLAY'))[1].strip().upper() not in ('DISPLAY', 'AUDIO') or 'TRIGGER' not in names:
+                        continue
+                    minutes = _alarm_minutes(*names['TRIGGER'], start, default_zone)
+                    if minutes is not None:
+                        reminders.add(minutes)
+                reminders = sorted(reminders)[:5]
+            alarms = None
             description = _text(props.get('DESCRIPTION', [({}, '')])[0][1])[:4000]
             meet_match = re.search(r'https://meet\.google\.com/[a-z0-9-]+', description, re.I)
             records.append(_Event(
@@ -570,6 +628,7 @@ def _events(payload: bytes, default_zone: ZoneInfo) -> list[_Event]:
                 link=_safe_https(props.get('URL', [({}, '')])[0][1]),
                 meet=_safe_https(meet_match.group(0)) if meet_match else '',
                 status=status,
+                alarms=reminders,
             ))
             current = None
             continue
@@ -601,6 +660,7 @@ def _render(event: _Event, start, end, calendar_id: str, occurrence_key: str):
         'description': event.description,
         'link': event.link,
         'meet': event.meet,
+        **({'reminders': event.alarms} if event.alarms is not None else {}),
     }
 
 

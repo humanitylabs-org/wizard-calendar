@@ -25,6 +25,7 @@ import dav
 import ical_feed
 import live
 import local_cal
+import reminders
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('DATA_DIR', './data')).resolve()
@@ -66,6 +67,9 @@ SWITCHES = [
     {'id': 'trackpad-swipe', 'name': 'Trackpad day swipe',
      'description': 'In Day and Week, a two-finger sideways swipe (or Shift + mouse wheel) moves the calendar one day at a time, like Mac Calendar.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#21']},
+    {'id': 'reminders', 'name': 'Reminders before events',
+     'description': 'A notification on your phone a few minutes before each event starts (the event\u2019s own reminder, else 10 minutes; change it in Settings > Reminders). Sent through the Notifications app.',
+     'default': False, 'issues': ['humanitylabs-org/wizard-os#1198']},
 ]
 
 
@@ -450,6 +454,10 @@ def validate(doc):
                 if url.scheme != 'https' or not url.hostname or url.username or url.password:
                     raise ValueError(f'{key} must be an https URL without credentials')
             row[key] = value
+        # Reminders (wizard-os#1198): minutes before the start, kept only when the event says (an iCal VALARM).
+        reminders = ev.get('reminders')
+        if isinstance(reminders, list):
+            row['reminders'] = sorted({m for m in reminders if type(m) is int and 0 <= m <= 40320})[:5]
         normalized.append(row)
     normalized.sort(key=lambda event: (event['start'], event['id']))
     return {'schemaVersion': 1, 'timezone': timezone, 'calendars': normalized_cals, 'events': normalized}
@@ -609,7 +617,7 @@ def _superseded_snapshot_calendars(snapshot_calendars, shared_calendars):
     return out
 
 
-def view(start=None, end=None, caller=None):
+def view(start=None, end=None, caller=None, suggest=True):
     """The visible calendar. caller=live.OWNER for the owner's own screen (reads with Calendar's grant, plus the agents'
     pending suggestions); an agent's name otherwise (the source apps apply the owner's agent level)."""
     doc = read()
@@ -635,7 +643,7 @@ def view(start=None, end=None, caller=None):
             errors += [f"{a['email']}: sign in again in the {live.NAMES[a['source']]} app" for a in window['status']['needs_attention']]
             usable = {s['id'] for s in window['status']['sources'] if s['available']}
             access = [{'source': s['id'], **s['agent_access']} for s in window['status']['sources'] if s.get('agent_access')]
-            if caller == live.OWNER and usable:
+            if caller == live.OWNER and usable and suggest:
                 suggestions = LIVE.suggestions(usable)
         except live.LiveError as exc:
             if exc.code == 'invalid_range':
@@ -687,6 +695,11 @@ def view(start=None, end=None, caller=None):
         syncError=SYNC_STATE['lastError'],
         mode='live' if has_live else 'ical' if connected else 'snapshot',
     )
+
+
+# Reminders before events (wizard-os#1198, switch reminders): read as the owner, like the owner's own page.
+REMINDERS = reminders.Reminders(DATA, lambda first, last: view(first, last, live.OWNER, suggest=False)['events'],
+                                lambda: switch_on('reminders'), TZ, log=lambda m: print(m, file=sys.stderr, flush=True))
 
 
 def _sync_loop():
@@ -914,10 +927,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 source_count = 0
             return self.respond({'ok': True, 'app': 'wizard-calendar', 'version': VERSION, 'mode': 'ical' if source_count else 'snapshot', 'configured': bool(source_count or read()['calendars']), 'sources': source_count})
+        if path == '/api/reminders':
+            if not self.owner():
+                return self.respond({'error': 'Only your own Calendar page can see reminders.', 'code': 'owner_only'}, 403)
+            return self.respond(REMINDERS.public())
         if path == '/api/events':
             query = dict(item.split('=', 1) for item in urlsplit(self.path).query.split('&') if '=' in item)
+            owner = self.owner()
+            if owner and switch_on('reminders'):
+                REMINDERS.set_base(self.base_url() + '/')  # where a reminder's tap opens Calendar (https only)
             try:
-                return self.respond(view(query.get('from'), query.get('to'), live.OWNER if self.owner() else None))
+                return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None))
             except live.LiveError as exc:
                 return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
         if path == '/api/live/suggestions':
@@ -962,6 +982,22 @@ class Handler(BaseHTTPRequestHandler):
         path = self.route()
         if path == '/api/switches':
             return self.post_switch()
+        if path in ('/api/reminders', '/api/reminders/test'):
+            if not self.owner(write=True):
+                return self.respond({'error': 'Open Calendar from your Wizard as its owner to change this.', 'code': 'owner_required'}, 403)
+            try:
+                size = int(self.headers.get('Content-Length', '0') or 0)
+                body = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else {}
+                if path == '/api/reminders/test':
+                    if not switch_on('reminders'):
+                        return self.respond({'error': 'Turn on Reminders before events first.', 'code': 'switch_off'}, 409)
+                    sent = REMINDERS.test()
+                    return self.respond(dict(REMINDERS.public(), sent=sent), 200 if sent else 502)
+                return self.respond(REMINDERS.update(body))
+            except ValueError as exc:
+                return self.respond({'error': str(exc)[:300], 'code': 'invalid_reminders'}, 400)
+            except OSError:
+                return self.respond({'error': 'Calendar could not save that. Try again.', 'code': 'storage_failure'}, 500)
         if path in ('/api/dav/setup', '/api/dav/off'):
             if not self.owner(write=True):
                 return self.respond({'error': 'Open Calendar from your Wizard as its owner to change this.', 'code': 'owner_required'}, 403)
@@ -1190,4 +1226,5 @@ if __name__ == '__main__':
                 return
             time.sleep(5)
     threading.Thread(target=_write_radicale_secret, name='radicale-secret', daemon=True).start()
+    threading.Thread(target=REMINDERS.loop, name='reminders', daemon=True).start()
     ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()

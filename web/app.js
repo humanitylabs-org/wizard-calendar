@@ -769,7 +769,7 @@
     const list = (doc?.calendars || []).filter(c => !c.live && !c.readOnly).map(c => `<button class="cal${c.hidden ? ' off' : ''}" data-vis="${esc(c.id)}" role="switch" aria-checked="${!c.hidden}"><i style="background:${esc(c.color)}"></i><span class="nm">${esc(c.name)}<small>${c.hidden ? 'Hidden' : `${c.count} events`}</small></span><span class="sw"></span></button>`).join('');
     const sources = (doc?.connected || []).map(source => `<div class="source"><span class="nm">${esc(source.name)}<small>${source.error ? esc(source.error) : source.lastSyncedAt ? `Updated ${esc(fmtSynced(source.lastSyncedAt))}` : 'Google iCal'}</small></span><button class="remove" data-remove-source="${esc(source.id)}">Remove</button></div>`).join('');
     const sync = (doc?.connected || []).length ? `<div class="sync"><span>${doc?.syncedAt ? `Updated ${esc(fmtSynced(doc.syncedAt))}` : 'Not updated yet'}</span><button class="btn" data-sync>Sync now</button></div>` : '';
-    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${localSettings()}
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${remindersBox()}${localSettings()}
       <h3 class="wcs-h">Private iCal links</h3><p class="note">Read-only. Anyone with the link can read that calendar, so it stays private on this Wizard.</p>${sync}${sources}
       <label class="field">Calendar name<input type="text" data-source-name maxlength="300" autocomplete="off" placeholder="Personal"></label><label class="field">Google iCal link<input type="text" data-source-url maxlength="4096" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://calendar.google.com/…/basic.ics"></label><button class="btn" data-add-source>Add link</button>
       ${list ? `<h3 class="wcs-h">Shown calendars</h3>${list}` : ''}
@@ -778,6 +778,7 @@
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
     drawPhoneSync();
+    drawReminders();
     if (window.WizardCalendarSettings && window.WizardConnect && window.WizardConnect.client) {
       window.WizardCalendarSettings.render($('[data-wcs]'), {
         say, accounts: () => doc?.accounts || [], connect: (source) => connect(source, true), home: openCals, local: () => !!doc?.localCalendar,
@@ -796,6 +797,38 @@
       <label class="field">Agents<select data-local-level aria-label="What your agents may do with this Wizard’s calendar">${levels}</select></label><p class="note" data-local-level-note>${esc(what)}</p>
       <label class="field">Import a .ics file<input type="file" data-local-import accept=".ics,text/calendar" aria-label="Import a .ics file into this Wizard’s calendar"></label>
       <button class="btn" data-local-export>Export .ics</button>${phoneSync()}`;
+  }
+
+  // Reminders before events (wizard-os#1198, switch reminders): the default, on/off and the all-day morning line.
+  // The box sends them (app/reminders.py) through the Notifications app; this only shows and changes the settings.
+  const remindersBox = () => switchOn('reminders') ? '<h3 class="wcs-h">Reminders</h3><div data-reminders><p class="note">Loading…</p></div>' : '';
+  const REM_TEXT = (m) => m === null ? 'Only events with their own reminder' : m === 0 ? 'When it starts' : `${m} minutes before`;
+  async function drawReminders(given) {
+    const box = $('[data-reminders]'); if (!box) return;
+    let r = given;
+    if (!r) {
+      try {
+        const res = await fetch(new URL('api/reminders', location.href).pathname, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } });
+        r = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(r.error || `Request failed (${res.status})`);
+      } catch (e) { box.innerHTML = `<p class="note">${esc(e.message)}</p>`; return; }
+    }
+    const opts = (r.choices || []).map((m) => `<option value="${m === null ? 'none' : m}"${m === r.minutes ? ' selected' : ''}>${esc(REM_TEXT(m))}</option>`).join('');
+    box.innerHTML = `<button class="cal${r.on ? '' : ' off'}" data-rem-on role="switch" aria-checked="${!!r.on}"><span class="nm">Remind me before events<small>A notification on your phone through the Notifications app. Events you declined and all-day events are left out.</small></span><span class="sw"></span></button>`
+      + (r.on ? `<label class="field">When an event has no reminder of its own<select data-rem-minutes aria-label="Default reminder">${opts}</select></label>`
+        + `<button class="cal${r.morning ? '' : ' off'}" data-rem-morning role="switch" aria-checked="${!!r.morning}"><span class="nm">Morning line for all-day events<small>At 8:00, one line with today’s all-day events.</small></span><span class="sw"></span></button>`
+        + `<p class="note" data-rem-status>${r.lastError ? esc(r.lastError) : 'Reminders go to the Notifications app as Calendar’s, so they follow your choice for Calendar there.'}</p><button class="btn" data-rem-test>Send a test reminder</button>` : '');
+  }
+  async function changeReminders(el, body) {
+    el.disabled = true;
+    try { await drawReminders(await livePost('api/reminders', body)); say('Reminders saved.', true); }
+    catch (e) { el.disabled = false; say(e.message); }
+  }
+  async function testReminder(btn) {
+    btn.disabled = true;
+    try { await livePost('api/reminders/test', {}); say('Test reminder sent.', true); }
+    catch (e) { say(e.message); }
+    finally { btn.disabled = false; }
   }
 
   // Phone sync (issue 61): this Wizard's calendar and Contacts live in the bundled Radicale server,
@@ -907,6 +940,7 @@
 
   document.addEventListener('change', async event => {
     if (event.target.matches('[data-local-level]')) return setLocalLevel(event.target);
+    if (event.target.matches('[data-rem-minutes]')) { const v = event.target.value; return changeReminders(event.target, { minutes: v === 'none' ? null : +v }); }
     if (event.target.matches('[data-local-import]')) return importIcs(event.target);
     if (!event.target.matches('[data-import]')) return;
     const input = event.target, file = input.files[0];
@@ -938,6 +972,9 @@
     if (t.matches('[data-local-export]')) return exportIcs(t);
     if (t.matches('[data-phone-setup]')) return phoneSyncChange(t, 'api/dav/setup');
     if (t.matches('[data-phone-off]')) return phoneSyncChange(t, 'api/dav/off');
+    if (t.matches('[data-rem-on]')) return changeReminders(t, { on: t.getAttribute('aria-checked') !== 'true' });
+    if (t.matches('[data-rem-morning]')) return changeReminders(t, { morning: t.getAttribute('aria-checked') !== 'true' });
+    if (t.matches('[data-rem-test]')) return testReminder(t);
     if (t.dataset.sgApprove) return decide(t, true);
     if (t.dataset.sgDismiss) return decide(t, false);
     if (t.matches('[data-sg-open]')) return openSuggestions();
@@ -1415,11 +1452,28 @@
   document.addEventListener('click', (ev) => { if (eatClick) { eatClick = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
   document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && drag) { ev.stopPropagation(); endDrag(true); } }, true);
 
-  sel = null; view = null;
+  // A reminder's tap (wizard-os#1198) opens Calendar at #event=<id>&day=<date>: that day, with the event open.
+  function readLink() {
+    const h = new URLSearchParams(location.hash.slice(1));
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(h.get('day') || '') ? h.get('day') : null, ev = h.get('event');
+    if (!day && !ev) return null;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* keep the hash */ }
+    return { day, ev };
+  }
+  async function openLink(link) {
+    if (!link) return;
+    if (link.day) { sel = link.day; view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; needScroll = true; }
+    if (doc) await load(false).catch(() => {});
+    if (link.ev) openSheet(link.ev);
+  }
+  const startLink = readLink();
+  window.addEventListener('hashchange', () => { openLink(readLink()); });
+
+  sel = startLink?.day || null; view = null;
   applyMode();
   renderTodayBtn();
   loadSwitches();
-  load(false).catch(() => {});
+  load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
   setInterval(() => { renderTodayBtn(); if (doc && mode !== 'month') renderTime(); }, 60e3);
   // Window resized (phone rotated, window tiled/maximised): refit the hour height.
   new ResizeObserver(() => { if (doc && mode !== 'month' && fitHour() !== HOUR) renderTime(); }).observe($('[data-tbody]'));

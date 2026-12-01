@@ -415,6 +415,49 @@
           }
         }
       }
+    },
+    "/api/reminders": {
+      "get": {
+        "summary": "Reminders before events (switch reminders): the owner's settings. Owner page only.",
+        "responses": {
+          "200": {
+            "description": "switch, on, minutes, morning, choices, linked, lastError, lastSent"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      },
+      "post": {
+        "summary": "Change the reminder settings: on, minutes (null = only events with their own reminder), morning. Owner page only.",
+        "responses": {
+          "200": {
+            "description": "The new settings"
+          },
+          "400": {
+            "description": "Invalid value"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      }
+    },
+    "/api/reminders/test": {
+      "post": {
+        "summary": "Send one sample reminder through the Notifications app now. Owner page only; needs the reminders switch on.",
+        "responses": {
+          "200": {
+            "description": "Sent"
+          },
+          "409": {
+            "description": "Switch off"
+          },
+          "502": {
+            "description": "Notifications did not take it"
+          }
+        }
+      }
     }
   }
 }

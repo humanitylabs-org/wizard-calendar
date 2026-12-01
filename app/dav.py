@@ -52,7 +52,10 @@ class DavError(OSError):
 
 def rec_hash(rec):
     """The content of one stored event (what a phone can change), independent of Calendar's book-keeping."""
-    return hashlib.sha256(json.dumps({k: rec.get(k) for k in FIELDS}, sort_keys=True).encode()).hexdigest()[:32]
+    fields = {k: rec.get(k) for k in FIELDS}
+    if 'alarms' in rec:  # reminders (wizard-os#1198); an event without any keeps the hash it had before
+        fields['alarms'] = rec['alarms']
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()[:32]
 
 
 class Radicale:
@@ -216,7 +219,9 @@ class DavCalendar:
         dav = doc.get('dav') if isinstance(doc.get('dav'), dict) else {}
         objects = dav.get('objects') if isinstance(dav.get('objects'), dict) else {}
         doc['dav'] = {'objects': {k: v for k, v in objects.items() if isinstance(v, dict) and isinstance(v.get('href'), str)},
-                      'ctag': dav.get('ctag') if isinstance(dav.get('ctag'), str) else ''}
+                      'ctag': dav.get('ctag') if isinstance(dav.get('ctag'), str) else '',
+                      # Set once every object with a phone's reminder (VALARM) was read again (wizard-os#1198).
+                      'alarms': dav.get('alarms') is True}
         return doc
 
     def ics(self, rec):
@@ -249,8 +254,9 @@ class DavCalendar:
                 self.rad.ensure()
                 changed = self._push(doc)
                 ctag = self.rad.ctag(CALENDAR)
-                if ctag != doc['dav']['ctag']:
+                if ctag != doc['dav']['ctag'] or not doc['dav']['alarms']:
                     self._pull(doc)
+                    doc['dav']['alarms'] = True
                     doc['dav']['ctag'] = ctag  # read before the listing: a change made meanwhile is pulled next time
                     changed = True
                 if changed:
@@ -328,7 +334,10 @@ class DavCalendar:
                 uid = name[:-4]  # Calendar's own object whose book-keeping was lost (e.g. a restored mirror)
             known = objects.get(uid) if uid else None
             if known and known.get('etag') == etag and (uid in recs or known.get('foreign')):
-                continue  # unchanged since Calendar wrote or read it
+                # Unchanged since Calendar wrote or read it. Once, objects a phone gave a reminder are read again:
+                # Calendar skipped VALARM before (wizard-os#1198).
+                if doc['dav']['alarms'] or known.get('foreign') or 'BEGIN:VALARM' not in text.upper():
+                    continue
             old = recs.get(uid) if uid else None
             rec = self._parse(text, old)
             if rec is None:

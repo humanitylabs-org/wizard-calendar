@@ -210,6 +210,7 @@ class Local:
                     'id': f'local:{lid}', 'cal': CAL_ID, 'title': src['title'], 'start': _str(s), 'end': _str(e),
                     'allDay': not isinstance(s, dt.datetime), 'location': src.get('location', ''),
                     'description': src.get('description', ''), 'guests': '', 'meet': '', 'link': '',
+                    **({'reminders': src['alarms']} if isinstance(src.get('alarms'), list) else {}),
                     'live': {'account': CAL_ID, 'calendar_id': CAL_ID, 'id': lid, 'local': True, 'is_organizer': True,
                              'my_response': 'none', 'invited': False, 'recurring': recurring,
                              'time_zone': src.get('time_zone') or rec['time_zone'], 'series_id': rec['uid'],
@@ -416,6 +417,7 @@ class Local:
                 updated += 1
             rec.update(title=ev.title, start=start, end=end, time_zone=tz, location=ev.location, description=ev.description,
                        rrule=rule, exdates=sorted(ev.exdates) if rule else [], overrides={}, updated=stamp, by_agent=False)
+            _set_alarms(rec, ev.alarms)
         for ev in changes:
             rec = by_ical.get(ev.uid)
             if rec is None or not rec.get('rrule'):
@@ -429,6 +431,7 @@ class Local:
             tz = _stored(ev.start, rec['time_zone'])
             rec['overrides'][key] = {'title': ev.title, 'start': _stored_value(ev.start, tz), 'end': _stored_value(ev.end, tz),
                                      'time_zone': tz, 'location': ev.location, 'description': ev.description}
+            _set_alarms(rec['overrides'][key], ev.alarms)
         self._save(doc)
         return {'imported': True, 'added': added, 'updated': updated, 'simplified': simplified, 'skipped': skipped}
 
@@ -517,7 +520,18 @@ def _vevent(uid, stamp, rec, zone):
         out.append(f"LOCATION:{_esc(rec['location'])}")
     if rec.get('description'):
         out.append(f"DESCRIPTION:{_esc(rec['description'])}")
+    # Reminders a phone set (VALARM, wizard-os#1198) go back out with the event, so an edit here keeps them.
+    for minutes in rec.get('alarms') or []:
+        out += ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', f'TRIGGER:-PT{int(minutes)}M', 'END:VALARM']
     return out
+
+
+def _set_alarms(rec, alarms):
+    """Keep an imported event's reminders (minutes before its start); no VALARM leaves the record without the key."""
+    if alarms is None:
+        rec.pop('alarms', None)
+    else:
+        rec['alarms'] = list(alarms)
 
 
 def _fold(line):
