@@ -443,6 +443,33 @@
         }
       }
     },
+    "/api/prefs": {
+      "get": {
+        "summary": "Display settings kept on the box (issue 89): weekStart (sunday, the default, or monday), used while the google-week switch is on. Owner page only.",
+        "responses": {
+          "200": {
+            "description": "weekStart, weekStarts"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      },
+      "post": {
+        "summary": "Change weekStart (sunday or monday). Owner page only.",
+        "responses": {
+          "200": {
+            "description": "The new settings"
+          },
+          "400": {
+            "description": "Invalid value"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      }
+    },
     "/api/reminders/test": {
       "post": {
         "summary": "Send one sample reminder through the Notifications app now. Owner page only; needs the reminders switch on.",

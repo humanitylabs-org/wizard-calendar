@@ -70,7 +70,34 @@ SWITCHES = [
     {'id': 'reminders', 'name': 'Reminders before events',
      'description': 'A notification on your phone a few minutes before each event starts (the event\u2019s own reminder, else 10 minutes; change it in Settings > Reminders). Sent through the Notifications app.',
      'default': False, 'issues': ['humanitylabs-org/wizard-os#1198']},
+    {'id': 'google-week', 'name': 'Whole-week arrows, Sunday start',
+     'description': 'Week view has just \u2039 and \u203a, each moving a whole week (no one-day steps), and weeks start on Sunday in Week and Month, like Google Calendar. Pick Monday in Settings > Week starts on.',
+     'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
 ]
+
+# Owner display preferences kept on the box (issue 89), so every device shows the same week. weekStart is read only
+# while the google-week switch is on; an owner who never chose gets Sunday.
+WEEK_STARTS = ('sunday', 'monday')
+
+
+def prefs_doc():
+    try: saved = _read_json(DATA / 'prefs.json', {})
+    except (OSError, ValueError): saved = {}
+    if not isinstance(saved, dict): saved = {}
+    week = saved.get('weekStart')
+    return {'weekStart': week if week in WEEK_STARTS else 'sunday', 'weekStarts': list(WEEK_STARTS)}
+
+
+def set_prefs(body):
+    if not isinstance(body, dict) or body.get('weekStart') not in WEEK_STARTS:
+        raise ValueError('weekStart must be sunday or monday.')
+    with LOCK:
+        try: saved = _read_json(DATA / 'prefs.json', {})
+        except (OSError, ValueError): saved = {}
+        if not isinstance(saved, dict): saved = {}
+        saved['weekStart'] = body['weekStart']
+        _save_path(DATA / 'prefs.json', saved)
+    return prefs_doc()
 
 
 def _saved_switches():
@@ -931,6 +958,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.owner():
                 return self.respond({'error': 'Only your own Calendar page can see reminders.', 'code': 'owner_only'}, 403)
             return self.respond(REMINDERS.public())
+        if path == '/api/prefs':
+            if not self.owner():
+                return self.respond({'error': 'Only your own Calendar page can see its settings.', 'code': 'owner_only'}, 403)
+            return self.respond(prefs_doc())
         if path == '/api/events':
             query = dict(item.split('=', 1) for item in urlsplit(self.path).query.split('&') if '=' in item)
             owner = self.owner()
@@ -996,6 +1027,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(REMINDERS.update(body))
             except ValueError as exc:
                 return self.respond({'error': str(exc)[:300], 'code': 'invalid_reminders'}, 400)
+            except OSError:
+                return self.respond({'error': 'Calendar could not save that. Try again.', 'code': 'storage_failure'}, 500)
+        if path == '/api/prefs':
+            if not self.owner(write=True):
+                return self.respond({'error': 'Open Calendar from your Wizard as its owner to change this.', 'code': 'owner_required'}, 403)
+            try:
+                size = int(self.headers.get('Content-Length', '0') or 0)
+                return self.respond(set_prefs(json.loads(self.rfile.read(size)) if 0 < size <= 4096 else {}))
+            except ValueError as exc:
+                return self.respond({'error': str(exc)[:300], 'code': 'invalid_prefs'}, 400)
             except OSError:
                 return self.respond({'error': 'Calendar could not save that. Try again.', 'code': 'storage_failure'}, 500)
         if path in ('/api/dav/setup', '/api/dav/off'):
