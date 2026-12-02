@@ -89,6 +89,30 @@ const shots = process.env.SHOTS_DIR || '';
       checks.push(`${label}: switch on: Week ‹ › only, whole weeks from Sunday (29 Nov -> 6 Dec -> back), Today${touch ? ', swipes' : ''}; Month and Day strip Sunday-first; Day and 3 Day arrows unchanged; title one line`);
       await ctx.close();
     }
+    // Cold load straight into Week when the switches answer before the events (James's phone, 2 Dec kick-back): the
+    // phone app's immersive presentation, events held back 1.5 s; also after a reload and a resume (visibilitychange).
+    {
+      const ctx = await ctxFor({width: 412, height: 860}, true), page = await ctx.newPage();
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await page.addInitScript(() => {
+        localStorage.setItem('wc.mode', 'week');
+        const set = () => { document.documentElement.dataset.presentation = 'immersive'; };
+        if (document.documentElement) set(); else new MutationObserver((_, o) => { if (document.documentElement) { set(); o.disconnect(); } }).observe(document, {childList: true});
+      });
+      await page.route(/\/api\/events/, async (r) => { await new Promise((s) => setTimeout(s, 1500)); await r.continue(); });
+      for (const how of ['cold load', 'reload']) {
+        if (how === 'cold load') await page.goto(on + '/'); else await page.reload();
+        await page.waitForFunction(() => document.querySelectorAll('[data-tin] .col').length === 7, null, {timeout: 15000});
+        await page.waitForTimeout(300);
+        const s = await st(page);
+        assert.deepEqual(s.arrows, ['Previous week', 'Next week'], `${how} into Week, events after switches: only ‹ ›`);
+        assert.deepEqual(s.cols, week('2026-11-29'), `${how}: Week starts Sunday 29 Nov`);
+      }
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await page.waitForTimeout(2000);
+      assert.deepEqual((await st(page)).arrows, ['Previous week', 'Next week'], 'resume: still only ‹ ›');
+      checks.push('cold load, reload and resume straight into Week (immersive phone, events slower than switches): only ‹ ›, Sunday start');
+      await ctx.close();
+    }
     // Settings > Week starts on: Monday is kept on the box and moves both views; back to Sunday.
     {
       const ctx = await ctxFor({width: 412, height: 860}, true), page = await ctx.newPage();

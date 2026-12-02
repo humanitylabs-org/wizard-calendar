@@ -783,7 +783,8 @@
     const wasPref = weekPref;
     if (wholeWeeks()) await loadPrefs();
     placeChrome();
-    if ((was !== JSON.stringify(switches) || wasPref !== weekPref) && doc) { applyMode(); renderView(); }
+    // The arrows follow the switches even before the events arrive (issue 89: opening straight into Week kept « ‹ › »).
+    if (was !== JSON.stringify(switches) || wasPref !== weekPref) { applyMode(); if (doc) renderView(); }
   }
   async function loadPrefs() {
     try {
