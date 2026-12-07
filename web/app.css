@@ -68,7 +68,7 @@ a { color: var(--violet-2); }
 /* Agenda */
 .agenda { padding-top: 6px; }
 .dh { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 8px; padding: 12px 4px 6px;
-  background: linear-gradient(var(--bg) 70%, transparent); font-weight: 700; }
+  background: var(--bg); font-weight: 700; }
 .dh small { font-weight: 500; color: var(--ink-3); font-size: 12.5px; }
 .dh.is-today { color: var(--violet-2); }
 .ev { display: flex; gap: 10px; width: 100%; align-items: stretch; padding: 10px 12px; margin: 0 0 6px; border-radius: 14px;
@@ -248,8 +248,7 @@ a { color: var(--violet-2); }
 
 /* The connect sheet (web/connect.js, shared with Wizard Mail) on this app's own roles */
 .wc-sheet { width: min(calc(100% - 24px), 460px); max-height: min(86vh, 720px); padding: 20px; border-radius: 22px; border: 1px solid var(--line-2); background: var(--sheet); color: var(--ink); }
-.wc-sheet { -webkit-backdrop-filter: blur(28px) saturate(1.2); backdrop-filter: blur(28px) saturate(1.2); }
-/* Hosted skins make --sheet translucent: blur what is behind so the week view never shows through. */
+/* --sheet is opaque in every skin (hosted it falls back to text over --wz-base), so the sheet needs no blur. */
 .wc-sheet::backdrop { background: rgba(0, 0, 0, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .wc-sheet h2 { margin: 0 0 12px; font-size: 20px; }
 .wc-sheet .wz-list { display: grid; gap: 8px; }
@@ -462,9 +461,10 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .blk.ghost.saving { opacity: .7; }
 :root.wc-dragging, :root.wc-dragging * { cursor: grabbing !important; }
 :root.wc-nodrop, :root.wc-nodrop * { cursor: not-allowed !important; }
+/* Hosted, --glass-2 is the shell's translucent --wz-overlay: keep its tint, painted over the opaque sheet colour (issue 94). */
 .wc-undo { position: fixed; z-index: 30; left: 50%; transform: translateX(-50%); bottom: calc(64px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 12px; font-size: .875rem;
-  background: var(--glass-2); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--wz-shadow-window, var(--wz-shadow, none)); }
+  background: linear-gradient(var(--glass-2), var(--glass-2)), var(--sheet); color: var(--ink); border: 1px solid var(--line); box-shadow: var(--wz-shadow-window, var(--wz-shadow, none)); }
 .wc-undo[hidden] { display: none; }
 .wc-undo .lnk { color: var(--violet-2); font-weight: 700; font-size: .875rem; background: none; border: 0; padding: 0; cursor: pointer; }
 
