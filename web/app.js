@@ -427,7 +427,9 @@
   let tabsSent = '', tabsTry = 0;
   function sendTabs() {
     if (!window.WizardApp?.tabs?.set) return;
-    const tabs = [...document.querySelectorAll('.app > .tabs [data-mode], .bar .tabs [data-mode]')].filter((b) => !b.hidden && MODES.includes(b.dataset.mode))
+    // No calendar yet (the Connect your calendar page): no views to go to, so no tabs (wizard-ux#2648: Wizard then keeps its
+    // floating orb instead of a bar of views that show the same page).
+    const tabs = !doc?.calendars?.length ? null : [...document.querySelectorAll('.app > .tabs [data-mode], .bar .tabs [data-mode]')].filter((b) => !b.hidden && MODES.includes(b.dataset.mode))
       .slice(0, 4).map((b) => ({ id: b.dataset.mode, label: b.textContent.trim().slice(0, 24), on: b.dataset.mode === mode }));
     const key = JSON.stringify(tabs);
     if (key === tabsSent) return;
@@ -476,6 +478,7 @@
     // + shows whenever Calendar shows anything (issue 29): without a Google or Microsoft calendar it explains how to
     // get one you can change, instead of Calendar silently looking read-only.
     for (const b of document.querySelectorAll('[data-new]')) b.hidden = none;
+    sendTabs(); // the views go to Wizard's bar once there is a calendar, and away again without one
     // The count is for screen readers only: the calendar itself shows the events.
     const st = $('[data-status]');
     if (!(st.dataset.toastUntil > Date.now())) { st.textContent = none ? '' : `${doc.events.length} visible events · ${TZ}`; st.hidden = none; st.classList.add('wc-sr'); }
