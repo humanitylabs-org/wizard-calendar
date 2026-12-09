@@ -470,3 +470,10 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 
 /* Pinch to zoom the hours (issue 43): the page itself doesn't zoom, two fingers zoom the hours. */
 .tg .tg-body { touch-action: pan-x pan-y; }
+
+/* Wizard draws Calendar's views in its own standalone bottom bar (wizard-ux issue 2648): set only after
+   WizardApp.tabs.set resolved true. On phone size Calendar's own switcher steps aside and New event returns to the top bar. */
+@container wcapp (max-width: 559px) {
+  html[data-wc-wizard-tabs] .app > .tabs { display: none; }
+  html[data-wc-wizard-tabs] .bar > .new-btn:not([hidden]) { display: grid; }
+}
