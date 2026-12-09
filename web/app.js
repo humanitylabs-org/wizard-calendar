@@ -418,7 +418,24 @@
     if (m === '3day') d3 = null; // starts on the selected day
     mode = m; localStorage.setItem('wc.mode', m); needScroll = true;
     if (m === 'month' && sel) view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
-    applyMode(); render();
+    applyMode(); render(); sendTabs();
+  }
+
+  // Standalone bottom bar (wizard-ux issue 2648): Calendar hands its views (the bottom tab buttons) to Wizard through
+  // WizardApp.tabs.set. Only while Wizard says it draws them (true) does Calendar hide its own switcher on phone size
+  // (html[data-wc-wizard-tabs], app.css); false (an older Wizard, Wizard's switch off) changes nothing.
+  let tabsSent = '', tabsTry = 0;
+  function sendTabs() {
+    if (!window.WizardApp?.tabs?.set) return;
+    const tabs = [...document.querySelectorAll('.app > .tabs [data-mode], .bar .tabs [data-mode]')].filter((b) => !b.hidden && MODES.includes(b.dataset.mode))
+      .slice(0, 4).map((b) => ({ id: b.dataset.mode, label: b.textContent.trim().slice(0, 24), on: b.dataset.mode === mode }));
+    const key = JSON.stringify(tabs);
+    if (key === tabsSent) return;
+    tabsSent = key;
+    const n = ++tabsTry;
+    let sent;
+    try { sent = Promise.resolve(window.WizardApp.tabs.set(tabs, ({ id } = {}) => { if (MODES.includes(id) && id !== mode) setMode(id); })); } catch { sent = Promise.resolve(false); }
+    sent.then((on) => on === true, () => false).then((on) => { if (n === tabsTry) document.documentElement.toggleAttribute('data-wc-wizard-tabs', on); });
   }
 
   // In the Wizard shell, two fingers on a window normally pinch the window itself (spread: full screen). While Day or
@@ -1533,6 +1550,7 @@
 
   sel = startLink?.day || null; view = null;
   applyMode();
+  sendTabs();
   renderTodayBtn();
   loadSwitches();
   load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
