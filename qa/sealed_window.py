@@ -23,8 +23,10 @@ def status(path, **headers):
 
 for f in ('/app.js', '/app.css', '/connect.js', '/settings.js', '/icon.svg', '/wizard-calendar/app.js'):
     assert status(f) == 200, f'{f} must load in a sealed window'
+    assert status(f, Origin='null') == 200, f'{f} must load with Origin: null (Chromium, sandboxed frame)'
 for f in ('/', '/index.html', '/api/sources', '/api/events'):
     assert status(f) == 403, f'{f} must stay same-site only'
+    assert status(f, Origin='null') == 403, f'{f} must stay same-site only (Origin: null)'
 assert status('/app.js', Origin='https://evil.example') == 403, 'a cross-site fetch() with an Origin stays refused'
 assert status('/app.js', Host='evil.example') == 403, 'an untrusted Host stays refused'
 print('sealed window: ok')
