@@ -45,7 +45,12 @@ SYNC_INTERVAL = max(0, int(os.environ.get('ICAL_SYNC_INTERVAL', '900')))
 MAX_BYTES = 4 * 1024 * 1024
 MAX_SOURCES = 20
 WEB = {'index.html', 'app.js', 'app.css', 'icon.svg', 'connect.js', 'settings.js'}
-VERSION = '0.3.39'
+# The page's own static files (never the page itself, never data). In Wizard's sealed app windows (the browser
+# boundary, wizard-os#133) the page runs in an opaque origin, so the browser asks for these with
+# `Sec-Fetch-Site: cross-site` and no Referer; refusing that left Calendar stuck on "Loading calendar…".
+# They hold no owner data, so any trusted Host may load them from any frame; everything else keeps the same-site rule.
+PAGE_FILES = WEB - {'index.html'}
+VERSION = '0.3.40'
 # The owner: the Wizard shell's Tailscale login (one login, and his when WIZARD_OWNER_LOGINS names it). Owner routes are
 # refused on the box-local hosts (agents) unless a scratch QA server opts into a loopback single-owner dev mode.
 SHELL_AUTH = os.environ.get('WIZARD_SHELL_AUTH', 'tailscale-serve')
@@ -787,8 +792,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != 'HEAD':
             self.wfile.write(body)
 
+    def page_file(self):
+        """A plain GET/HEAD of one of the page's own static files (PAGE_FILES), with no Origin (a script, style or
+        icon load, never a fetch())."""
+        return self.command in ('GET', 'HEAD') and not self.headers.get('Origin') \
+            and self.route().lstrip('/') in PAGE_FILES
+
     def trusted(self):
-        if self.headers.get('Host') not in HOSTS or self.headers.get('Sec-Fetch-Site') == 'cross-site':
+        if self.headers.get('Host') not in HOSTS:
+            self.respond({'error': 'untrusted_host_or_site'}, 403)
+            return False
+        if self.headers.get('Sec-Fetch-Site') == 'cross-site' and not self.page_file():
             self.respond({'error': 'untrusted_host_or_site'}, 403)
             return False
         if self.headers.get('Origin') and self.headers['Origin'] not in ORIGINS:
