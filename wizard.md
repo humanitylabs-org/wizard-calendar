@@ -4,7 +4,7 @@ id: wizard-calendar
 name: Calendar
 type: view
 category: app
-version: 0.3.41
+version: 0.3.42
 summary: Your Google and Microsoft calendars in one view. Add, edit and answer invites; private iCal links and snapshots too.
 personal_data: reads your calendar   # holds the owner's personal data (wizard-os spec/WIZARD_MD.md "Personal data"); a label only
 license: MIT
@@ -32,7 +32,7 @@ view:
     dist: web
 provides: [calendar-viewing, calendar-import, calendar]
 system: false
-# notifications: reminders before events go to the Notifications app (switch reminders, wizard-os#1198).
+# notifications: reminders before events go to the Notifications app (wizard-os#1198).
 uses: [mail-calendar, wizard-google, wizard-microsoft, connected-accounts, notifications]
 needs: []
 health: /healthz

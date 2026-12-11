@@ -773,7 +773,7 @@
     document.querySelector('[data-status]').textContent = 'Wizard core is missing. Follow the standalone setup in README.md.';
     return;
   }
-  const VERSION = '0.3.41';
+  const VERSION = '0.3.42';
   WizardApp.ready({ name: 'Calendar', version: VERSION });
 
   // Owner feature switches (GET/POST api/switches, wizard.app-switches/1). All off by default; the Tracker's Try it
@@ -877,9 +877,9 @@
       <button class="btn" data-local-export>Export .ics</button>${phoneSync()}`;
   }
 
-  // Reminders before events (wizard-os#1198, switch reminders): the default, on/off and the all-day morning line.
+  // Reminders before events (wizard-os#1198, on for everyone): the default, on/off and the all-day morning line.
   // The box sends them (app/reminders.py) through the Notifications app; this only shows and changes the settings.
-  const remindersBox = () => switchOn('reminders') ? '<h3 class="wcs-h">Reminders</h3><div data-reminders><p class="note">Loading…</p></div>' : '';
+  const remindersBox = () => '<h3 class="wcs-h">Reminders</h3><div data-reminders><p class="note">Loading…</p></div>';
   const REM_TEXT = (m) => m === null ? 'Only events with their own reminder' : m === 0 ? 'When it starts' : `${m} minutes before`;
   async function drawReminders(given) {
     const box = $('[data-reminders]'); if (!box) return;
