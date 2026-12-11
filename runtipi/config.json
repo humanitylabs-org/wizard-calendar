@@ -10,8 +10,8 @@
     "utilities"
   ],
   "description": "Calendar for your Wizard: connect Google or Microsoft from inside Calendar (Quick connect through Composio, or your own app in the Google / Microsoft app) to see, add, change and delete events and answer invites. Private Google iCal links and snapshot import stay read-only.",
-  "tipi_version": 69,
-  "version": "0.3.41",
+  "tipi_version": 70,
+  "version": "0.3.42",
   "source": "https://github.com/humanitylabs-org/wizard-calendar",
   "exposable": false,
   "supported_architectures": [

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Reminders before events (humanitylabs-org/wizard-os#1198, switch `reminders`).
+"""Reminders before events (humanitylabs-org/wizard-os#1198, on for everyone).
 
 python3 qa/reminders.py
 
 1. The reminder rules (app/reminders.py) with a fake clock and a fake Notifications.
 2. Where each event's own reminder comes from: Google / Microsoft (contract 1.7 `reminders`), iCal and this Wizard's
    calendar (VALARM, kept on export so a phone's alarm survives an edit here).
-3. The real server (app/server.py, the same source a box runs) with a fake Notifications app: switch on, an event in
-   ~10 minutes gets one notification tagged for Calendar; the same box with the switch off sends nothing.
+3. The real server (app/server.py, the same source a box runs) with a fake Notifications app: an event in ~10
+   minutes gets one notification tagged for Calendar.
 """
 import datetime as dt
 import json
@@ -52,10 +52,10 @@ def ev(i, start=T, **kw):
 
 
 class Rig:
-    def __init__(self, events, on=True):
+    def __init__(self, events):
         self.dir = tempfile.mkdtemp(prefix='cal1198-')
-        self.events, self.on, self.sent, self.fail = events, on, [], False
-        self.r = reminders.Reminders(self.dir, lambda a, b: self.events, lambda: self.on, 'Europe/Berlin', send=self.send)
+        self.events, self.sent, self.fail = events, [], False
+        self.r = reminders.Reminders(self.dir, lambda a, b: self.events, 'Europe/Berlin', send=self.send)
 
     def send(self, args):
         if self.fail:
@@ -95,10 +95,6 @@ def rules():
 
     rig = Rig([ev('late')])
     check(rig.at(T - dt.timedelta(minutes=4)) == [], 'more than 5 minutes late (box was off): skipped, not sent late')
-
-    rig = Rig([ev('a')], on=False)
-    check(rig.at(T - dt.timedelta(minutes=10)) == [] and rig.sent == [], 'switch off: nothing is sent')
-    check(not Path(rig.dir, 'reminders-sent.json').exists() and not Path(rig.dir, 'reminders.json').exists(), 'switch off: nothing is written')
 
     rig = Rig([ev('a'), ev('own', reminders=[10])])
     rig.r.update({'minutes': None})
@@ -193,9 +189,8 @@ class FakeNotifications(BaseHTTPRequestHandler):
 
 
 class Box:
-    def __init__(self, switch_on, notify_port):
+    def __init__(self, notify_port):
         self.data = Path(tempfile.mkdtemp(prefix='cal1198-box-'))
-        (self.data / 'switches.json').write_text(json.dumps({'reminders': True} if switch_on else {}))
         self.port = free_port()
         self.base = f'http://127.0.0.1:{self.port}'
         env = dict(os.environ, DATA_DIR=str(self.data), PORT=str(self.port), CALENDAR_LIVE='off', CALENDAR_CONNECTED_ACCOUNTS='off',
@@ -228,49 +223,43 @@ class Box:
 
 def server():
     fakes = []
-    for _ in range(2):
+    for _ in range(1):
         srv = ThreadingHTTPServer(('127.0.0.1', 0), FakeNotifications)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         fakes.append(srv)
-    on, off = Box(True, fakes[0].server_port), Box(False, fakes[1].server_port)
+    box = Box(fakes[0].server_port)
     try:
         now = dt.datetime.now(dt.timezone.utc)
         start = (now + dt.timedelta(minutes=11)).replace(second=0, microsecond=0)  # its 10-minute reminder is due within a minute
-        for box in (on, off):
-            status, out = box.call('POST', '/api/live/create', {'account': 'local', 'title': 'Dentist', 'location': 'Main St 4',
-                                                                'start': start.strftime('%Y-%m-%dT%H:%M'), 'time_zone': 'UTC'})
-            check(status == 200, 'event created')
-            box.call('POST', '/api/live/create', {'account': 'local', 'title': 'Holiday', 'start': start.date().isoformat(), 'time_zone': 'UTC'})
-        status, settings = on.call('GET', '/api/reminders')
-        check(status == 200 and settings['switch'] is True and settings['minutes'] == 10 and settings['on'] is True, 'Settings > Reminders: on, 10 minutes')
-        check(off.call('GET', '/api/reminders')[1]['switch'] is False, 'the switch-off box says the switch is off')
-        check(off.call('POST', '/api/reminders/test', {})[0] == 409, 'switch off: no test reminder')
+        status, out = box.call('POST', '/api/live/create', {'account': 'local', 'title': 'Dentist', 'location': 'Main St 4',
+                                                            'start': start.strftime('%Y-%m-%dT%H:%M'), 'time_zone': 'UTC'})
+        check(status == 200, 'event created')
+        box.call('POST', '/api/live/create', {'account': 'local', 'title': 'Holiday', 'start': start.date().isoformat(), 'time_zone': 'UTC'})
+        status, settings = box.call('GET', '/api/reminders')
+        check(status == 200 and settings['minutes'] == 10 and settings['on'] is True, 'Settings > Reminders: on, 10 minutes')
         deadline = time.time() + 90
         while time.time() < deadline and not [p for p in FakeNotifications.posts if p[0] == fakes[0].server_port]:
             time.sleep(1)
         got = [b for port, b in FakeNotifications.posts if port == fakes[0].server_port]
-        check(len(got) == 1, f'switch on: one notification posted ({len(got)})')
+        check(len(got) == 1, f'one notification posted ({len(got)})')
         args = got[0]['params']['arguments']
         check(got[0]['method'] == 'tools/call' and got[0]['params']['name'] == 'notify', 'posted to the Notifications notify tool')
         check(args['app'] == 'wizard-calendar' and args['title'] == 'Dentist' and 'Where: Main St 4' in args['message'], 'tagged Calendar, with the place')
         time.sleep(12)
         check(len([1 for port, _ in FakeNotifications.posts if port == fakes[0].server_port]) == 1, 'no duplicate on later passes')
-        check([1 for port, _ in FakeNotifications.posts if port == fakes[1].server_port] == [], 'switch off: nothing posted')
-        check(not (off.data / 'reminders-sent.json').exists(), 'switch off: no reminder state written')
-        status, out = on.call('POST', '/api/reminders', {'minutes': 30, 'morning': True})
+        status, out = box.call('POST', '/api/reminders', {'minutes': 30, 'morning': True})
         check(status == 200 and out['minutes'] == 30 and out['morning'] is True, 'owner changes the default and the morning line')
-        check(on.call('POST', '/api/reminders', {'minutes': 7})[0] == 400, 'a default outside the list is refused')
-        status, out = on.call('POST', '/api/reminders/test', {})
+        check(box.call('POST', '/api/reminders', {'minutes': 7})[0] == 400, 'a default outside the list is refused')
+        status, out = box.call('POST', '/api/reminders/test', {})
         check(status == 200 and out['sent'] is True, 'Send a test reminder works')
-        req = urllib.request.Request(on.base + '/api/reminders', method='GET')
+        req = urllib.request.Request(box.base + '/api/reminders', method='GET')
         try:
             urllib.request.urlopen(req, timeout=5)
             check(False, 'agent refused')
         except urllib.error.HTTPError as e:
             check(e.code == 403, 'an agent (no owner page) cannot read or change reminders')
     finally:
-        on.stop()
-        off.stop()
+        box.stop()
 
 
 if __name__ == '__main__':

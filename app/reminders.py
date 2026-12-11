@@ -1,6 +1,6 @@
-"""Reminders before events (humanitylabs-org/wizard-os#1198, switch `reminders`, off by default).
+"""Reminders before events (humanitylabs-org/wizard-os#1198, on for everyone).
 
-While the switch is on, a loop on the box looks at the next couple of days every 30 seconds and posts a notification
+The loop on the box looks at the next couple of days every 30 seconds and posts a notification
 to the Notifications app (its `notify` tool, `app: wizard-calendar`) a few minutes before each event starts, so it
 follows the owner's per-app choice there (Chats / Badge / Off) and reaches the Wizard phone app.
 
@@ -91,9 +91,9 @@ def post(args, url=NOTIFY_URL, timeout=10):
 
 
 class Reminders:
-    def __init__(self, data_dir, events, enabled, timezone, send=None, clock=time.time, log=None):
+    def __init__(self, data_dir, events, timezone, send=None, clock=time.time, log=None):
         self.dir = Path(data_dir)
-        self.events, self.enabled, self.tz = events, enabled, timezone
+        self.events, self.tz = events, timezone
         self.send = send or post
         self.clock = clock
         self.log = log or (lambda message: None)
@@ -131,7 +131,7 @@ class Reminders:
 
     def public(self):
         s = self.settings()
-        return {'switch': bool(self.enabled()), 'on': s['on'], 'minutes': s['minutes'], 'morning': s['morning'],
+        return {'on': s['on'], 'minutes': s['minutes'], 'morning': s['morning'],
                 'choices': CHOICES, 'linked': bool(s['base']), 'lastError': self.last_error, 'lastSent': self.last_sent}
 
     def update(self, body):
@@ -245,8 +245,6 @@ class Reminders:
 
     def tick(self, now=None):
         """One pass. Returns the notify arguments it posted."""
-        if not self.enabled():
-            return []
         settings = self.settings()
         if not settings['on']:
             return []

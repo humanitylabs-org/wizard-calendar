@@ -50,7 +50,7 @@ WEB = {'index.html', 'app.js', 'app.css', 'icon.svg', 'connect.js', 'settings.js
 # `Sec-Fetch-Site: cross-site` and no Referer; refusing that left Calendar stuck on "Loading calendar…".
 # They hold no owner data, so any trusted Host may load them from any frame; everything else keeps the same-site rule.
 PAGE_FILES = WEB - {'index.html'}
-VERSION = '0.3.41'
+VERSION = '0.3.42'
 # The owner: the Wizard shell's Tailscale login (one login, and his when WIZARD_OWNER_LOGINS names it). Owner routes are
 # refused on the box-local hosts (agents) unless a scratch QA server opts into a loopback single-owner dev mode.
 SHELL_AUTH = os.environ.get('WIZARD_SHELL_AUTH', 'tailscale-serve')
@@ -72,9 +72,6 @@ SWITCHES = [
     {'id': 'trackpad-swipe', 'name': 'Trackpad day swipe',
      'description': 'In Day and Week, a two-finger sideways swipe (or Shift + mouse wheel) moves the calendar one day at a time, like Mac Calendar.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#21']},
-    {'id': 'reminders', 'name': 'Reminders before events',
-     'description': 'A notification on your phone a few minutes before each event starts (the event\u2019s own reminder, else 10 minutes; change it in Settings > Reminders). Sent through the Notifications app.',
-     'default': False, 'issues': ['humanitylabs-org/wizard-os#1198']},
     {'id': 'google-week', 'name': 'Whole-week arrows, Sunday start',
      'description': 'Week view has just \u2039 and \u203a, each moving a whole week (no one-day steps), and weeks start on Sunday in Week and Month, like Google Calendar. Pick Monday in Settings > Week starts on.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
@@ -112,7 +109,7 @@ def _saved_switches():
     # Only switches Calendar still has: a removed switch's saved value (e.g. reply-on-event, dropped in issue 35, or
     # drag-events, on for everyone since issue 19; pinch-zoom, on for everyone since issue 43;
     # three-day, on for everyone since issue 47; local-calendar, on for everyone since issue 58; radicale, on for
-    # everyone since issue 61)
+    # everyone since issue 61; reminders, on for everyone since wizard-os#1198)
     # is ignored here and dropped from the file on start and on the next change.
     known = {s['id'] for s in SWITCHES}
     return {k: v for k, v in saved.items() if k in known and isinstance(v, bool)}
@@ -729,9 +726,9 @@ def view(start=None, end=None, caller=None, suggest=True):
     )
 
 
-# Reminders before events (wizard-os#1198, switch reminders): read as the owner, like the owner's own page.
+# Reminders before events (wizard-os#1198, on for everyone): read as the owner, like the owner's own page.
 REMINDERS = reminders.Reminders(DATA, lambda first, last: view(first, last, live.OWNER, suggest=False)['events'],
-                                lambda: switch_on('reminders'), TZ, log=lambda m: print(m, file=sys.stderr, flush=True))
+                                TZ, log=lambda m: print(m, file=sys.stderr, flush=True))
 
 
 def _sync_loop():
@@ -979,7 +976,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/events':
             query = dict(item.split('=', 1) for item in urlsplit(self.path).query.split('&') if '=' in item)
             owner = self.owner()
-            if owner and switch_on('reminders'):
+            if owner:
                 REMINDERS.set_base(self.base_url() + '/')  # where a reminder's tap opens Calendar (https only)
             try:
                 return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None))
@@ -1034,8 +1031,6 @@ class Handler(BaseHTTPRequestHandler):
                 size = int(self.headers.get('Content-Length', '0') or 0)
                 body = json.loads(self.rfile.read(size)) if 0 < size <= 4096 else {}
                 if path == '/api/reminders/test':
-                    if not switch_on('reminders'):
-                        return self.respond({'error': 'Turn on Reminders before events first.', 'code': 'switch_off'}, 409)
                     sent = REMINDERS.test()
                     return self.respond(dict(REMINDERS.public(), sent=sent), 200 if sent else 502)
                 return self.respond(REMINDERS.update(body))
