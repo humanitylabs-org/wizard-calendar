@@ -477,3 +477,9 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
   html[data-wc-wizard-tabs] .app > .tabs { display: none; }
   html[data-wc-wizard-tabs] .bar > .new-btn:not([hidden]) { display: grid; }
 }
+/* Wizard's bar floats over the bottom of Calendar's window (a 36 px bar 25 px above the edge, over a fade), so the hours
+   and Month scroll on until 23:00-24:00 and the last week end above it (issue 103). */
+@container wcapp (max-width: 559px) {
+  html[data-wc-wizard-tabs] .tg-in { margin-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  html[data-wc-wizard-tabs] .scroll { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
