@@ -487,3 +487,9 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
   html[data-wc-wizard-tabs] .tg-in { margin-bottom: calc(76px + env(safe-area-inset-bottom)); }
   html[data-wc-wizard-tabs] .scroll { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
+/* A sheet (Connect, its Cancel) ends above Wizard's floating view bar on phone size, so its last buttons stay tappable
+   (wizard-ux#3012 check at 320 px: Cancel sat under the Day/Week bar). The dialog lives in the top layer, outside the
+   wcapp container, so this follows the frame's own width. */
+@media (max-width: 559px) {
+  html[data-wc-wizard-tabs] dialog.wc-sheet[open] { max-height: calc(100dvh - 2 * (76px + env(safe-area-inset-bottom))); }
+}
