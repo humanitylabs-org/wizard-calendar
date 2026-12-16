@@ -17,11 +17,12 @@ import hashlib
 import json
 import os
 import re
-import threading
 import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
+
+from fresh import Fresh
 
 APP_IDS = ('connected-accounts', 'wizard-connectors', 'slot:calendar-source')
 SOURCE = 'connected-accounts'
@@ -74,8 +75,7 @@ def _https(value):
 class Connected:
     def __init__(self, grants_file, url=None, clock=time.time, timeout=15):
         self.grants_file, self.url, self.clock, self.timeout = grants_file, url, clock, timeout
-        self.lock = threading.Lock()
-        self.cache = {}  # (start, end) -> (time, value)
+        self.kept = Fresh(TTL, clock=clock)  # (start, end, skip) -> the last read; an open answers from it (issue 108)
         self.last_good = []  # the calendars of the last good listing, still shown when Connected accounts is down
         self.opener = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))
 
@@ -158,19 +158,20 @@ class Connected:
                         'link': _https(e.get('html_link')), 'meet': _https(e.get('meet')), 'readOnly': SOURCE})
         return out, value.get('truncated') is True
 
-    def window(self, start, end, skip_emails=()):
+    def window(self, start, end, skip_emails=(), wait=True):
         """Calendars and events for [start, end) (dates). Accounts also connected through the Google app (skip_emails)
-        are left out, so an account connected both ways shows once, from the source that can change it."""
+        are left out, so an account connected both ways shows once, from the source that can change it. wait=False
+        may answer from an older read at once, marked 'stale', while Connected accounts is read again (issue 108)."""
         empty = {'calendars': [], 'events': [], 'errors': []}
         link = self.link()
         if not link or not (isinstance(start, str) and DATE.match(start) and isinstance(end, str) and DATE.match(end)):
             return empty
         skip = {str(x).lower() for x in skip_emails}
         key = (start, end, tuple(sorted(skip)))
-        with self.lock:
-            hit = self.cache.get(key)
-            if hit and self.clock() - hit[0] < TTL:
-                return hit[1]
+        value, stale = self.kept.get(key, lambda: self._window(link, start, end, skip), wait)
+        return dict(value, stale=True) if stale else value
+
+    def _window(self, link, start, end, skip):
         calendars, events, errors = [], [], []
         try:
             status = self._call(link, 'status')
@@ -202,14 +203,10 @@ class Connected:
             # Connected accounts is down or refused: keep showing the calendars it last shared (without events) so
             # they don't silently vanish, and say why. Nothing shared before: say nothing.
             if not self.last_good:
-                return empty
+                return {'calendars': [], 'events': [], 'errors': []}
             calendars = [cal for cal in self.last_good if str(cal.get('email', '')).lower() not in skip]
             errors.append(f'{NAME}: {CODES.get(error.code, "not reachable right now")}')
-        value = {'calendars': calendars, 'events': events, 'errors': errors}
-        with self.lock:
-            self.cache = {k: v for k, v in self.cache.items() if self.clock() - v[0] < TTL}
-            self.cache[key] = (self.clock(), value)
-        return value
+        return {'calendars': calendars, 'events': events, 'errors': errors}
 
 
 def from_env(grants_file):

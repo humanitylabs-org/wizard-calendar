@@ -3,7 +3,9 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const API = new URL('api/events', location.href).pathname;
-  let TZ = 'UTC';
+  // The calendar's time zone comes with the events; until they arrive (issue 108: the grid paints at once) the last one
+  // seen, else this device's own.
+  let TZ = (() => { try { return localStorage.getItem('wc.tz') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
   let doc = null, byDay = new Map(), view = null, sel = null, sheetOpen = false;
   const MODES = ['day', '3day', 'week', 'month'];
   // Days shown side by side in the time grid: Day 1, 3 Day 3 (issue 47), Week 7.
@@ -429,7 +431,8 @@
     if (!window.WizardApp?.tabs?.set) return;
     // No calendar yet (the Connect your calendar page): no views to go to, so no tabs (wizard-ux#2648: Wizard then keeps its
     // floating orb instead of a bar of views that show the same page).
-    const tabs = !doc?.calendars?.length ? null : [...document.querySelectorAll('.app > .tabs [data-mode], .bar .tabs [data-mode]')].filter((b) => !b.hidden && MODES.includes(b.dataset.mode))
+    // Before the first answer (the grid painted at once, issue 108) every Calendar has its own calendar on this Wizard.
+    const tabs = doc && !doc.calendars?.length ? null : [...document.querySelectorAll('.app > .tabs [data-mode], .bar .tabs [data-mode]')].filter((b) => !b.hidden && MODES.includes(b.dataset.mode))
       .slice(0, 4).map((b) => ({ id: b.dataset.mode, label: b.textContent.trim().slice(0, 24), on: b.dataset.mode === mode }));
     const key = JSON.stringify(tabs);
     if (key === tabsSent) return;
@@ -655,7 +658,7 @@
     if (sheetOpen) closeSheet();
     window.WizardConnect.open({ purpose: 'calendar', source, onDone: async (done) => {
       range = null;
-      await load(false).catch(() => {});
+      await load('fresh').catch(() => {});
       if (done?.source) return askAccess(done.source, backToSettings);
       if (backToSettings) openCals();
     } });
@@ -860,7 +863,7 @@
     if (window.WizardCalendarSettings && window.WizardConnect && window.WizardConnect.client) {
       window.WizardCalendarSettings.render($('[data-wcs]'), {
         say, accounts: () => doc?.accounts || [], connect: (source) => connect(source, true), home: openCals, local: () => !!doc?.localCalendar,
-        changed: async () => { range = null; await load(false).catch(() => {}); },
+        changed: async () => { range = null; await load('fresh').catch(() => {}); },
         page: sheetPage,
       });
     }
@@ -1157,20 +1160,33 @@
     const k = mode === 'month' ? `${(view ? `${view[0]}-${pad(view[1] + 1)}` : sel.slice(0, 7))}-15` : sel;
     if (!loading && (addDays(k, -14) < range[0] || addDays(k, 21) > range[1])) { loading = load(false).catch(() => {}).finally(() => { loading = null; }); }
   }
-  async function load(refresh) {
+  // Opening answers at once from the box's last read of Google, Microsoft and Connected accounts (issue 108); when that
+  // read is older than a minute the answer says `stale` and a follow-up (wait=1) brings the new read in a moment later.
+  // how: 'fresh' (an account connected or removed) has the box read every source again first.
+  let loadSeq = 0;
+  async function load(how) {
+    const seq = ++loadSeq;
     try {
       const [from, to] = wanted();
+      const q = how === 'fresh' ? '&fresh=1' : how === 'wait' ? '&wait=1' : '';
       // X-Wizard-Request marks the owner's own page: Calendar then reads with its grant and lists the agents' suggestions.
-      const r = await fetch(`${API}?from=${from}&to=${to}${refresh ? '&refresh=1' : ''}`, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } });
+      const r = await fetch(`${API}?from=${from}&to=${to}${q}`, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } });
       if (!r.ok) throw new Error(`Load failed (${r.status})`);
       const d = await r.json();
-      if (d.timezone) TZ = d.timezone;
+      if (seq !== loadSeq) return; // a later load (another window, a change just saved) already answered or will
+      if (d.timezone && d.timezone !== TZ) {
+        TZ = d.timezone; try { localStorage.setItem('wc.tz', TZ); } catch { /* private mode */ }
+        // The grid painted before this answer used this device's zone: on the first answer go to the calendar's own
+        // today and now (unless a reminder's link chose the day).
+        if (!doc) { if (!startLink?.day) { sel = todayKey(); view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; } needScroll = true; }
+      }
       doc = d; range = d.liveRange || null; sgGen++;
       if (!sel) sel = todayKey();
       if (!view) view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
       render();
-      if (refresh && d.syncing) { await new Promise((ok) => setTimeout(ok, 2500)); return load(false); }
+      if (d.stale && how !== 'wait') load('wait').catch(() => {});
     } catch (err) {
+      if (how === 'wait') return; // the follow-up failed: the last read stays on screen
       $('[data-status]').textContent = 'Unable to load calendar. Open Settings and Sync now to retry.'; $('[data-status]').classList.remove('wc-sr'); $('[data-status]').hidden = false;
       $('[data-foot]').textContent = 'Unable to load calendar. Open Settings and Sync now to retry.';
       throw err;
@@ -1551,10 +1567,12 @@
   const startLink = readLink();
   window.addEventListener('hashchange', () => { openLink(readLink()); });
 
-  sel = startLink?.day || null; view = null;
+  sel = startLink?.day || todayKey(); view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
   applyMode();
   sendTabs();
   renderTodayBtn();
+  // Issue 108: the grid for the saved view paints now; the events fill in when the box answers.
+  renderView(); $('[data-status]').classList.add('wc-sr');
   loadSwitches();
   load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
   setInterval(() => { renderTodayBtn(); if (doc && mode !== 'month') renderTime(); }, 60e3);

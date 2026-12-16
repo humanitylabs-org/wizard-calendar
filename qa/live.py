@@ -30,6 +30,9 @@ class Fake:
     def __init__(self, sid, email):
         self.sid, self.email, self.calls = sid, email, []
         self.level = 'suggest_only'
+        # FAKE_SOURCE_DELAY=<seconds>: each read answers that much later, like a source app reading Google through
+        # Composio (issue 108 measures Calendar's open time against it).
+        self.delay = float(os.environ.get('FAKE_SOURCE_DELAY') or 0)
         self.suggestions = [{'id': f'sg_{"a" if sid == "google" else "b"}000000000000001', 'tool': 'calendar_create_event', 'action': 'create',
                              'account': email, 'agent': 'agent:main', 'created': '2026-10-31T09:00:00+00:00',
                              'args': {'title': 'Gym', 'start': '2026-11-04T07:00:00+07:00', 'end': '2026-11-04T08:00:00+07:00'}}]
@@ -61,6 +64,7 @@ class Fake:
                 self.wfile.write(raw)
 
             def do_GET(self):
+                time.sleep(fake.delay)
                 assert not self.headers.get('Origin') and not self.headers.get('Cookie')
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
                                  'calendar_access': {'level': fake.level, 'label': fake.level}})
@@ -68,6 +72,8 @@ class Fake:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 tool = self.path.rsplit('/', 1)[1]
+                if tool in ('calendar_list_events', 'calendar_suggestions'):
+                    time.sleep(fake.delay)
                 grant = self.headers.get('X-Wizard-Grant')
                 fake.calls.append((tool, body, self.headers.get('X-Wizard-Agent'), grant))
                 owner = grant == f'grant-{sid}-0123456789'

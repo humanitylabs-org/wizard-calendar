@@ -17,10 +17,13 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+from fresh import Fresh
+
 DEFAULT_SOURCES = 'google=http://wizard-google:18812,microsoft=http://wizard-microsoft:18814'
 NAMES = {'google': 'Google', 'microsoft': 'Microsoft'}
 APPS = {'google': 'wizard-google', 'microsoft': 'wizard-microsoft'}
-TTL = 60
+TTL = int(os.environ.get('CALENDAR_LIVE_TTL') or 60)  # seconds a read of the sources counts as fresh
+SUGGESTIONS_TTL = 10  # the owner's page: pending suggestions, kept a moment (the page also polls them every 30 s)
 MAX_SPAN_DAYS = 400
 DATE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 DATETIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?$')
@@ -179,7 +182,9 @@ class Live:
     def __init__(self, sources, clock=time.time, grants_file=None):
         self.grants = Grants(grants_file)
         self.sources = {sid: (s if isinstance(s, Source) else Source(sid, s, grants=self.grants)) for sid, s in sources.items()}
-        self.clock, self.cache, self.lock = clock, {}, threading.Lock()
+        self.clock = clock
+        # The last answers (issue 108): an open answers from them at once while the sources are read again.
+        self.kept, self.kept_suggestions = Fresh(TTL, clock=clock), Fresh(SUGGESTIONS_TTL, clock=clock)
         self.pool = ThreadPoolExecutor(max_workers=8)
 
     def _status(self, source, caller=None):
@@ -250,21 +255,23 @@ class Live:
                      'by_agent': e.get('by_agent') is True},
         }
 
-    def window(self, start, end, caller=None):
-        """Events for [start, end) (dates) from every connected calendar; cached briefly (owner and agents apart)."""
+    def window(self, start, end, caller=None, wait=True):
+        """Events for [start, end) (dates) from every connected calendar, with the sources' status; kept a minute
+        (owner and agents apart). wait=False (the owner's page opening) may answer from an older read at once, marked
+        'stale', while the sources are read again in the background (issue 108)."""
         for v in (start, end):
             if not isinstance(v, str) or not DATE.match(v):
                 raise LiveError(400, 'invalid_range', 'from and to must be dates.')
         a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
         if b <= a or (b - a).days > MAX_SPAN_DAYS:
             raise LiveError(400, 'invalid_range', 'Ask for at most a year at a time.')
+        key = (caller or '', start, end, self._grants_seen(caller))  # never shared between the owner and agents
+        value, stale = self.kept.get(key, lambda: self._window(start, end, caller), wait)
+        return dict(value, stale=True) if stale else value
+
+    def _window(self, start, end, caller):
         status = self.status(caller)
         accounts = self.calendars(status)
-        key = (caller or '', start, end, tuple(x['key'] for x in accounts))  # never shared between the owner and agents
-        with self.lock:
-            hit = self.cache.get(key)
-            if hit and self.clock() - hit[0] < TTL:
-                return hit[1]
         time_min, time_max = f'{start}T00:00:00Z', f'{end}T00:00:00Z'
         jobs = {x['key']: self.pool.submit(self._list, x, time_min, time_max, caller) for x in accounts}
         events, errors = [], []
@@ -274,15 +281,19 @@ class Live:
             except LiveError as error:
                 errors.append({'account': x['key'], 'email': x['email'], **error.as_dict()})
         calendars = [{'id': x['key'], 'name': x['label'] or x['email'], 'email': x['email'], 'source': x['source'], 'live': True} for x in accounts]
-        value = {'calendars': calendars, 'events': events, 'errors': errors, 'status': status, 'from': start, 'to': end}
-        with self.lock:
-            self.cache = {k: v for k, v in self.cache.items() if self.clock() - v[0] < TTL}
-            self.cache[key] = (self.clock(), value)
-        return value
+        return {'calendars': calendars, 'events': events, 'errors': errors, 'status': status, 'from': start, 'to': end}
+
+    def _grants_seen(self, caller):
+        """Which grants file the owner's reads used: a new grant (App Manager) means a new read, not a kept one."""
+        if caller != OWNER:
+            return None
+        for sid in self.sources:
+            self.grants.token(APPS[sid])
+        return self.grants.stamp
 
     def changed(self):
-        with self.lock:
-            self.cache.clear()
+        self.kept.clear()
+        self.kept_suggestions.clear()
 
     # ---------- the owner's changes ----------
     def _target(self, body):
@@ -404,6 +415,11 @@ class Live:
         items.sort(key=lambda x: x['created'])
         return items
 
+    def owner_suggestions(self, available, wait=True):
+        """(suggestions, stale) for the owner's page; wait=False may answer from the last read (issue 108)."""
+        key = (tuple(sorted(available)), self._grants_seen(OWNER))
+        return self.kept_suggestions.get(key, lambda: self.suggestions(available), wait)
+
     def pending(self):
         """Only the owner's pending suggestions (status + the source apps' local suggestion lists; no calendar reads),
         so an open Calendar page can poll for new ones cheaply."""
@@ -425,4 +441,5 @@ class Live:
     def dismiss(self, body):
         source, item = self._suggestion(body)
         source.call('POST', '/v1/calendar_suggestion_dismiss', {'id': item}, OWNER)
+        self.kept_suggestions.clear()
         return {'dismissed': True, 'id': item}
