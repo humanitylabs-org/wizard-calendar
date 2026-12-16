@@ -258,6 +258,10 @@ a { color: var(--violet-2); }
 .wc-sheet .wz-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .wc-sheet .wz-button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border-radius: 12px; border: 1px solid transparent; background: var(--violet); color: var(--on-accent); font-weight: 650; font-size: 14.5px; text-decoration: none; cursor: pointer; }
 .wc-sheet .wz-button.secondary { background: transparent; color: var(--ink); border-color: var(--line-2); }
+/* Confirm pairs (wizard-ux#3012, the kit's .wz-button.dismiss): Cancel is quiet readable text beside the one filled action. */
+.wc-sheet .wz-button.dismiss { background: transparent; color: var(--ink-2); border-color: transparent; }
+.wc-sheet .wz-button.dismiss:is(:hover, :active) { background: var(--glass); color: var(--ink); }
+.wc-sheet .wz-button.dismiss:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
 .wc-steps { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 6px; }
 .wc-steps li { display: flex; gap: 8px; align-items: center; color: var(--ink-3); }
 .wc-steps li.wc-now { color: var(--ink); font-weight: 600; }
