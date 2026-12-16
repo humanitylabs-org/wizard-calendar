@@ -55,6 +55,26 @@
               "format": "date"
             },
             "description": "End (exclusive). Default: 120 days ahead. At most 400 days."
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "Owner page only: wait for a new read of Google, Microsoft and Connected accounts. Without it the owner's page gets the last read at once, with stale: true while a new read is under way (issue 108)."
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["1"]
+            },
+            "description": "Owner page only: forget the kept reads and read every source again (an account was connected or removed)."
           }
         ]
       }

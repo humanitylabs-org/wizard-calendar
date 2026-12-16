@@ -646,9 +646,11 @@ def _superseded_snapshot_calendars(snapshot_calendars, shared_calendars):
     return out
 
 
-def view(start=None, end=None, caller=None, suggest=True):
+def view(start=None, end=None, caller=None, suggest=True, wait=True):
     """The visible calendar. caller=live.OWNER for the owner's own screen (reads with Calendar's grant, plus the agents'
-    pending suggestions); an agent's name otherwise (the source apps apply the owner's agent level)."""
+    pending suggestions); an agent's name otherwise (the source apps apply the owner's agent level). wait=False (the
+    owner's page opening, issue 108) answers from the last read of Google, Microsoft and Connected accounts at once
+    while they are read again; 'stale' then tells the page to ask again with wait for the new read."""
     doc = read()
     hidden = set(doc.get('hidden', []))
     for calendar_row in doc['calendars']:
@@ -659,10 +661,11 @@ def view(start=None, end=None, caller=None, suggest=True):
         errors = [source['error'] for source in connected if source['error']]
     except ValueError as exc:
         connected, errors = [], [str(exc)]
-    accounts, live_range, suggestions, access = [], None, [], []
+    accounts, live_range, suggestions, access, stale = [], None, [], [], False
     if LIVE is not None:
         try:
-            window = LIVE.window(*_live_range(start, end), caller)
+            window = LIVE.window(*_live_range(start, end), caller, wait=wait)
+            stale = bool(window.get('stale'))
             live_range = [window['from'], window['to']]
             accounts = [a for s in window['status']['sources'] for a in s['accounts']]
             for calendar_row in window['calendars']:
@@ -673,7 +676,8 @@ def view(start=None, end=None, caller=None, suggest=True):
             usable = {s['id'] for s in window['status']['sources'] if s['available']}
             access = [{'source': s['id'], **s['agent_access']} for s in window['status']['sources'] if s.get('agent_access')]
             if caller == live.OWNER and usable and suggest:
-                suggestions = LIVE.suggestions(usable)
+                suggestions, old = LIVE.owner_suggestions(usable, wait=wait)
+                stale = stale or old
         except live.LiveError as exc:
             if exc.code == 'invalid_range':
                 raise
@@ -682,7 +686,8 @@ def view(start=None, end=None, caller=None, suggest=True):
         # Connected accounts calendars (issue 31): read-only, next to Google and Microsoft. An account that is also
         # connected in the Google app shows once, from the Google app, where it can be changed.
         first, last = live_range or _live_range(start, end)
-        shared = CONNECTED.window(first, last, skip_emails=[a['email'] for a in accounts if a.get('source') == 'google' and a.get('calendar')])
+        shared = CONNECTED.window(first, last, skip_emails=[a['email'] for a in accounts if a.get('source') == 'google' and a.get('calendar')], wait=wait)
+        stale = stale or bool(shared.get('stale'))
         # Issue 52: an old snapshot synced from Connected accounts (before 0.3.11) holds the same calendars as
         # 'google:' + sha256([account, calendar id]); the live copy is 'ca:' + the first 32 hex of that same hash.
         # Show each calendar once, from the live read-only source: leave the stale snapshot copy out of the view
@@ -722,6 +727,7 @@ def view(start=None, end=None, caller=None, suggest=True):
         errors=errors,
         syncing=SYNC_STATE['syncing'],
         syncError=SYNC_STATE['lastError'],
+        stale=stale,
         mode='live' if has_live else 'ical' if connected else 'snapshot',
     )
 
@@ -729,6 +735,29 @@ def view(start=None, end=None, caller=None, suggest=True):
 # Reminders before events (wizard-os#1198, on for everyone): read as the owner, like the owner's own page.
 REMINDERS = reminders.Reminders(DATA, lambda first, last: view(first, last, live.OWNER, suggest=False)['events'],
                                 TZ, log=lambda m: print(m, file=sys.stderr, flush=True))
+
+
+def forget_reads():
+    """Drop the kept reads of the outside calendars, so the next view reads them again."""
+    if LIVE is not None:
+        LIVE.changed()
+    if CONNECTED is not None:
+        CONNECTED.kept.clear()
+
+
+def page_window(today=None):
+    """The window the owner's page asks for when it opens on today (web/app.js wanted()): three weeks before this
+    month to ten weeks after its first day."""
+    first = (today or dt.datetime.now(ZoneInfo(TZ)).date()).replace(day=1)
+    return (first - dt.timedelta(days=21)).isoformat(), (first + dt.timedelta(days=70)).isoformat()
+
+
+def warm_reads():
+    """Read the owner's opening window once at start, so the first open after an update answers at once (issue 108)."""
+    try:
+        view(*page_window(), live.OWNER)
+    except Exception as exc:  # a source down at start: the first open reads it as before
+        print(f'warm read: {exc}', file=sys.stderr, flush=True)
 
 
 def _sync_loop():
@@ -978,8 +1007,14 @@ class Handler(BaseHTTPRequestHandler):
             owner = self.owner()
             if owner:
                 REMINDERS.set_base(self.base_url() + '/')  # where a reminder's tap opens Calendar (https only)
+            # The owner's page answers at once from the last read (issue 108); wait=1 is its follow-up for the new
+            # read, fresh=1 (an account connected or removed) drops what was kept. Agents always get a full read.
+            fresh = owner and query.get('fresh') == '1'
+            if fresh:
+                forget_reads()
             try:
-                return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None))
+                return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None,
+                                         wait=not owner or fresh or query.get('wait') == '1'))
             except live.LiveError as exc:
                 return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
         if path == '/api/live/suggestions':
@@ -1277,4 +1312,5 @@ if __name__ == '__main__':
             time.sleep(5)
     threading.Thread(target=_write_radicale_secret, name='radicale-secret', daemon=True).start()
     threading.Thread(target=REMINDERS.loop, name='reminders', daemon=True).start()
+    threading.Thread(target=warm_reads, name='warm-reads', daemon=True).start()
     ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
