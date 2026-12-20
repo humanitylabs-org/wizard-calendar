@@ -1,16 +1,13 @@
-/* Edit like Google Calendar (issue 111, switch full-editing), the page half, at phone size and on a wide and a narrow
- * desktop window:
- * - Off: no Search button, no Duplicate, no Guests field, and dragging across empty time does nothing new.
- * - On: the sheet lists each guest with their answer; Guests on the form (add, remove); saving or deleting an event
- *   with guests on Google asks Send / Don't send and passes send_updates (Outlook: a note, no question); Duplicate
- *   opens a filled New event form;
- *   Search finds events by title, place, notes or guest and a hit opens the event; a mouse drag, or a held finger
- *   dragged, across empty time opens New event set to that span.
- * Run against two qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core): one with SWITCHES_ON=full-editing, one without:
- *   CALENDAR_ON_URL=<on> CALENDAR_OFF_URL=<off> [SHOTS_DIR=dir] node qa/full_editing.cjs */
+/* Edit like Google Calendar (issue 111, on for everyone), the page half, at phone size and on a wide and a narrow
+ * desktop window: the sheet lists each guest with their answer; Guests on the form (add, remove); saving or deleting
+ * an event with guests on Google asks Send / Don't send and passes send_updates (Outlook: a note, no question);
+ * Duplicate opens a filled New event form; Search finds events by title, place, notes or guest and a hit opens the
+ * event; a mouse drag, or a held finger dragged, across empty time opens New event set to that span.
+ * Run against qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core):
+ *   CALENDAR_ON_URL=<url> [SHOTS_DIR=dir] node qa/full_editing.cjs */
 const {chromium} = require('playwright');
 const path = require('node:path'), assert = require('node:assert/strict');
-const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930', OFF = process.env.CALENDAR_OFF_URL || '';
+const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930';
 const shots = process.env.SHOTS_DIR || '';
 const G = (n) => `live:google:me@gmail.com|primary|google-${n}`;
 const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow', 900, 800, false]];
@@ -45,28 +42,6 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
   let loads = 0;
   const openAt = async (page, hash) => { await page.goto(`${ON}/?load=${++loads}#${hash}`); await ready(page); };
   try {
-    // ---- switch off: nothing changes ----
-    if (OFF) {
-      const c = await ctx(412, 860, true), page = await c.newPage();
-      page.on('pageerror', (e) => errors.push(String(e)));
-      await page.goto(`${OFF}/#event=${encodeURIComponent(G(1))}&day=2026-11-02`); await ready(page);
-      await page.waitForSelector('[data-sheet]:not([hidden]) h2');
-      assert.equal(await page.locator('[data-search]').isVisible(), false, 'no Search button while off');
-      assert.equal(await page.locator('[data-dup]').count(), 0, 'no Duplicate while off');
-      assert.equal(await page.locator('[data-guest-answers]').count(), 0, 'the old guests line while off');
-      if (shots) await page.screenshot({path: path.join(shots, 'before.png')});
-      await page.locator('[data-edit]').click();
-      assert.equal(await page.locator('[data-guests-field]').count(), 0, 'no Guests field while off');
-      assert.equal(await page.locator('[data-details]').count(), 0, 'no Meet / reminders / colour / busy / visibility while off');
-      await page.locator('[data-close]').click();
-      // The trip's own colour (Tomato) is not used while off: it keeps its calendar's colour.
-      await page.goto(`${OFF}/?x=1#event=${encodeURIComponent(G(3))}&day=2026-11-06`); await ready(page);
-      await page.waitForSelector('[data-sheet]:not([hidden]) h2');
-      assert.equal(await page.locator('[data-ev-colour], [data-ev-busy], [data-ev-visibility]').count(), 0, 'no detail rows while off');
-      checks.push('switch off: no Search, no Duplicate, no Guests field, no event details, guests stay one line');
-      await c.close();
-    }
-
     for (const [name, w, h, mobile] of LAYOUTS) {
       const c = await ctx(w, h, mobile), page = await c.newPage(), sent = posts(page);
       page.on('pageerror', (e) => errors.push(String(e)));

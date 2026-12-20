@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Edit like Google Calendar (issue 111, switch full-editing), the box half: each guest's answer in the events, search
-(GET api/search: off while the switch is off; every word in title, place, notes or guests), and the owner's Send /
-Don't send (contract 1.8 send_updates) passed to the source app, and event details (contract 1.9: colour, Busy / Free,
-visibility, reminders, Google Meet) read and written. Synthetic fakes only (qa/live.py's Fake), no network.
+"""Edit like Google Calendar (issue 111, on for everyone), the box half: each guest's answer in the events, search
+(GET api/search: every word in title, place, notes or guests), and the owner's Send / Don't send (contract 1.8
+send_updates) passed to the source app, and event details (contract 1.9: colour, Busy / Free, visibility, reminders,
+Google Meet) read and written. Synthetic fakes only (qa/live.py's Fake), no network.
 
 python3 qa/full_editing.py
 """
@@ -60,17 +60,6 @@ def main():
         check('the owner and the organiser are marked', people[0]['self'] and people[0]['organizer'] and not people[1]['self'])
         check('an invite names its organiser', [p['email'] for p in ev['google-2']['people'] if p['organizer']] == ['anna@example.com'])
         check('the old guests text stays', ev['google-2']['guests'] == 'Anna')
-
-        status, off = req('/api/search?q=lunch')
-        check('search is off while the switch is off', status == 404 and off['code'] == 'switch_off')
-        status, off = req('/api/live/move', {'from': {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary', 'id': 'google-9'},
-                                             'account': 'live:microsoft:me@outlook.com', 'title': 'x', 'start': '2026-06-30', 'end': '2026-07-01'})
-        check('moving is off while the switch is off', status == 404 and off['code'] == 'switch_off' and not [c for c in g.calls + m.calls if c[0] not in ('calendar_list_events', 'calendar_suggestions')])
-        (Path(data) / 'switches.json').write_text(json.dumps({'full-editing': True}))
-        status, sw = req('/api/switches', headers={**owner, 'X-Wizard-Switch': '1'})
-        entry = next((s for s in sw.get('switches', []) if s['id'] == 'full-editing'), {})
-        check('the switch is listed, on, linked to issue 111', entry.get('on') is True and entry.get('issues') == ['humanitylabs-org/wizard-calendar#111']
-              and entry.get('default') is False and entry.get('reason') == 'experimental')
 
         status, found = req('/api/search?q=LUNCH')
         check('title search finds both calendars', status == 200 and sorted(e['id'].split('|')[-1] for e in found['events']) == ['google-2', 'microsoft-2'])

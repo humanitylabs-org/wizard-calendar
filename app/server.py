@@ -75,12 +75,6 @@ SWITCHES = [
     {'id': 'google-week', 'name': 'Whole-week arrows, Sunday start',
      'description': 'Week view has just \u2039 and \u203a, each moving a whole week (no one-day steps), and weeks start on Sunday in Week and Month, like Google Calendar. Pick Monday in Settings > Week starts on.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
-    {'id': 'full-editing', 'name': 'Edit like Google Calendar',
-     'description': 'More of what Google Calendar does: add and remove guests (Send / Don\'t send on Google) and see each answer; '
-                    'on Google also repeats (custom too), moving every repeat to another day, an event\'s own reminders, colour, Busy / Free, visibility and start / end time zones '
-                    '(on Outlook a Teams meeting, one reminder, Busy / Free and visibility); Duplicate an event, '
-                    'search your events, and drag across empty time to add an event there. More parts follow on the same switch.',
-     'default': False, 'reason': 'experimental', 'issues': ['humanitylabs-org/wizard-calendar#111']},
 ]
 
 # Owner display preferences kept on the box (issue 89), so every device shows the same week. weekStart is read only
@@ -763,7 +757,7 @@ SEARCH_DAYS = (-180, 185)  # the days around today a search reads (one read, und
 
 
 def search(q, today=None):
-    """The owner's events whose title, place, notes or guests hold every word of q (issue 111, switch full-editing):
+    """The owner's events whose title, place, notes or guests hold every word of q (issue 111, on for everyone):
     upcoming first (soonest first), then past ones (latest first); at most 50."""
     words = [w for w in str(q or '').lower().split() if w][:8]
     if not words:
@@ -852,12 +846,10 @@ def _write(account, action, body):
 
 
 def move_event(body):
-    """Move an event to another calendar (issue 111 part 8, switch full-editing). Each account here holds one calendar,
+    """Move an event to another calendar (issue 111 part 8, on for everyone). Each account here holds one calendar,
     so the event is added to the new one, then removed from the old one; when the removal fails, the new copy is taken
     away again so the event is never shown twice. body: `from` = {account, calendar_id, id} of the event, `account` = the
     calendar it moves to, plus the event's fields as for a new event (send_updates applies to both steps)."""
-    if not switch_on('full-editing'):
-        raise live.LiveError(404, 'switch_off', 'Moving events between calendars is off.')
     src, to = body.get('from'), body.get('account')
     if not isinstance(src, dict) or not isinstance(src.get('account'), str) or not isinstance(to, str) or src['account'] == to:
         raise live.LiveError(400, 'invalid_move', 'Pick another calendar to move the event to.')
@@ -1097,8 +1089,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/search':
             if not self.owner():
                 return self.respond({'error': 'Only your own Calendar page can search.', 'code': 'owner_only'}, 403)
-            if not _saved_switches().get('full-editing'):
-                return self.respond({'error': 'Search is off.', 'code': 'switch_off'}, 404)
             q = parse_qs(urlsplit(self.path).query).get('q', [''])[0]
             if len(q) > 200:
                 return self.respond({'error': 'Search for fewer words.', 'code': 'invalid_query'}, 400)

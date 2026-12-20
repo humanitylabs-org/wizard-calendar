@@ -1,15 +1,14 @@
-/* "This and following" (issue 111 part 3, contract 1.12 feature `following`, switch full-editing), at phone size and
- * on a wide and a narrow desktop window, on the Google fake's weekly Standup (google-1, Mon 2 Nov 09:00):
- * - On: deleting, editing or dragging a repeat asks This event / This and following / All events; the buttons fit the
- *   sheet. Delete This and following / All events send scope following / series; Edit with This and following sends
- *   this repeat's new times with scope following; Edit with All events sends the details with scope series and no
- *   times (All events is off when the times changed); a drag to Tuesday with This and following sends scope following.
- * - Off: deleting a Google repeat asks nothing and deletes only that one, as before.
- * Run against two qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core): one with SWITCHES_ON=full-editing, one without:
- *   CALENDAR_ON_URL=<on> CALENDAR_OFF_URL=<off> [SHOTS_DIR=dir] node qa/following.cjs */
+/* "This and following" (issue 111 part 3, contract 1.12 feature `following`, on for everyone), at phone size and
+ * on a wide and a narrow desktop window, on the Google fake's weekly Standup (google-1, Mon 2 Nov 09:00): deleting,
+ * editing or dragging a repeat asks This event / This and following / All events; the buttons fit the sheet. Delete
+ * This and following / All events send scope following / series; Edit with This and following sends this repeat's
+ * new times with scope following; Edit with All events sends the details with scope series and no times (All
+ * events is off when the times changed); a drag to Tuesday with This and following sends scope following.
+ * Run against qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core):
+ *   CALENDAR_ON_URL=<url> [SHOTS_DIR=dir] node qa/following.cjs */
 const {chromium} = require('playwright');
 const path = require('node:path'), assert = require('node:assert/strict');
-const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930', OFF = process.env.CALENDAR_OFF_URL || '';
+const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930';
 const shots = process.env.SHOTS_DIR || '';
 const G1 = 'live:google:me@gmail.com|primary|google-1';
 const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow', 900, 800, false]];
@@ -33,17 +32,6 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
     await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]');
   };
   try {
-    if (OFF) {
-      const c = await ctx(412, 860, true), page = await c.newPage(), sent = posts(page);
-      page.on('pageerror', (e) => errors.push(`off: ${e.message}`));
-      await openEvent(page, OFF);
-      await page.locator('[data-del]').click(); await page.locator('[data-del]').click();
-      await hidden(page);
-      assert.equal(await page.locator('[data-repeat]').count(), 0, 'switch off: no repeat question');
-      assert.deepEqual(sent.at(-1), ['delete', {account: 'live:google:me@gmail.com', calendar_id: 'primary', id: 'google-1'}]);
-      checks.push('off: deleting a Google repeat asks nothing and deletes only that one');
-      await c.close();
-    }
     for (const [name, w, h, mobile] of LAYOUTS) {
       const c = await ctx(w, h, mobile), page = await c.newPage(), sent = posts(page);
       page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));

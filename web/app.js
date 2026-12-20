@@ -465,7 +465,7 @@
     for (const c of doc.calendars || []) c.color = slot.get(c.id);
     for (const e of doc.events || []) if (slot.has(e.cal)) e.color = slot.get(e.cal);
     // An event's own colour (issue 111, contract 1.9), in the skin's palette.
-    if (fullEdit()) for (const e of doc.events || []) if (e.color_id && calFeatures(e.cal).includes('color')) e.color = gColour(e.color_id) || e.color;
+    for (const e of doc.events || []) if (e.color_id && calFeatures(e.cal).includes('color')) e.color = gColour(e.color_id) || e.color;
   }
   function renderTodayBtn() { $('[data-today-num]').textContent = +todayKey().slice(8); }
   function goToday() {
@@ -510,13 +510,13 @@
       <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(cal?.color || e.color)}"></i>${esc(cal?.name || '')}</span></div>
       ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${whereHtml(e.location)}</span></div>` : ''}
       ${e.attendees ? `<div class="row"><span class="k">Guests</span><span class="v">${e.attendees}</span></div>` : ''}
-      ${fullEdit() && guestRows(e) ? `<div class="row" data-guest-answers><span class="k">Guests</span><span class="v">${guestRows(e)}</span></div>` : e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
+      ${guestRows(e) ? `<div class="row" data-guest-answers><span class="k">Guests</span><span class="v">${guestRows(e)}</span></div>` : e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
       ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${desc}</span></div>` : ''}
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
       ${detailRows(e)}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">${cal?.source === 'microsoft' ? 'Join meeting' : 'Join Meet'}</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
-      ${e.live ? liveActions(e) : readOnlyNote(cal)}${fullEdit() && liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
+      ${e.live ? liveActions(e) : readOnlyNote(cal)}${liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
   }
@@ -601,8 +601,7 @@
     try { await livePost('api/live/delete', { ...target(e), ...scope, ...(send ? { send_updates: send } : {}) }); closeSheet(); toast({ all: 'Every repeat deleted', following: 'This and following deleted' }[which] || 'Event deleted'); await load(false); }
     catch (err) { btn.disabled = false; if (sheetOpen) say(err.message); else toast(err.message); }
   }
-  // ---- Edit like Google Calendar (issue 111, switch full-editing): guests, Duplicate, Search, drag across empty time ----
-  const fullEdit = () => switchOn('full-editing');
+  // ---- Edit like Google Calendar (issue 111, on for everyone): guests, Duplicate, Search, drag across empty time ----
   const GUEST_ANSWER = { accepted: 'Going', tentative: 'Maybe', declined: 'Not going', none: 'No answer yet' };
   function guestRows(e) {
     const people = (e.people || []).filter((p) => p.email);
@@ -646,7 +645,7 @@
     f.cal?.addEventListener('change', syncG); syncG();
   }
   // Contract 1.8: the calendar's source app can save a change without mailing the guests (Google; not Outlook).
-  const mailChoice = (calId) => fullEdit() && !!((doc?.calendars || []).find((c) => c.id === calId) || {}).sendUpdates;
+  const mailChoice = (calId) => !!((doc?.calendars || []).find((c) => c.id === calId) || {}).sendUpdates;
   // The question sits in place of the buttons, so Back keeps everything typed; a choice runs the action again.
   function askSend(host, question, again) {
     const acts = host.querySelector('.live-acts'); if (!acts) return;
@@ -694,9 +693,9 @@
     return new Date(t).toISOString();
   }
   const zoneOpts = (sel) => [...new Set([sel, TZ, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
-  const calFeatures = (calId) => (fullEdit() && ((doc?.calendars || []).find((c) => c.id === calId) || {}).features) || [];
+  const calFeatures = (calId) => ((doc?.calendars || []).find((c) => c.id === calId) || {}).features || [];
   function detailRows(e) {
-    if (!fullEdit() || !e.live || e.live.local) return '';
+    if (!e.live || e.live.local) return '';
     const f = calFeatures(e.cal), out = [];
     if (f.includes('reminders') && Array.isArray(e.reminders)) out.push(['Reminders', e.reminders.length ? e.reminders.map(remText).join(', ') : 'None', 'data-ev-reminders']);
     if (f.includes('color') && e.color_id) out.push(['Colour', (GCOLOURS.find((c) => c[0] === e.color_id) || [])[1], 'data-ev-colour']);
@@ -919,11 +918,11 @@
         <div class="two"><label class="field">Starts<input type="date" name="day" value="${day}" required></label><label class="field t">Time<input type="time" name="start" value="${hhmm(sm)}" step="300"></label></div>
         <div class="two"><label class="field">Ends<input type="date" name="endDay" value="${endDay}" required></label><label class="field t">Time<input type="time" name="end" value="${hhmm(em)}" step="300"></label></div>
         ${hasLocal && (!e || e.live?.local) ? repeatSel : ''}
-        ${fullEdit() && (!e || !e.live?.local) ? GREPEAT_FIELD : ''}
+        ${(!e || !e.live?.local) ? GREPEAT_FIELD : ''}
         <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
-        ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
+        ${(!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
-        ${fullEdit() && (!e || !e.live?.local) ? DETAIL_FIELD : ''}
+        ${(!e || !e.live?.local) ? DETAIL_FIELD : ''}
         ${!e || canMove(e) ? `<label class="field" data-cal-field>Calendar<select name="cal">${opts}</select></label>` : ''}
         ${e && canMove(e) ? '<p class="note" data-move-note hidden>Saving moves the event to that calendar: it is added there and removed from this one. Guests get a new invitation.</p>' : ''}
         <p class="note"><span data-saved-to>${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}.</span> <span data-tz-note>Times are ${esc(TZ)}.</span></p>
@@ -947,10 +946,10 @@
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
     if (!e) setTimeout(() => f.title.focus(), 60);
   }
-  // Move to another calendar (issue 111 part 8, switch full-editing): any event Edit can change (not an invitation from
+  // Move to another calendar (issue 111 part 8, on for everyone): any event Edit can change (not an invitation from
   // someone else) that doesn't repeat. Each account here holds one calendar, so a move is to another account: Calendar
   // adds the event there and removes it here (api/live/move, one request that undoes the add when the removal fails).
-  const canMove = (e) => fullEdit() && !!e?.live && !e.live.recurring && (e.live.is_organizer || !e.live.invited) && liveCals().length > 1;
+  const canMove = (e) => !!e?.live && !e.live.recurring && (e.live.is_organizer || !e.live.invited) && liveCals().length > 1;
   async function save(f, e) {
     if (e && f.cal && f.cal.value !== e.cal) return moveSave(f, e);
     const title = f.title.value.trim();
@@ -1195,7 +1194,7 @@
   // Compact top bar (issue 20): the status line joins the header row, and on wide windows so does the view switcher.
   function placeChrome() {
     const compact = switchOn('compact-header');
-    $('[data-search]').hidden = !fullEdit();
+    $('[data-search]').hidden = false;
     document.documentElement.toggleAttribute('data-compact-header', compact);
     if (compact) barEl.insertBefore(statusEl, barGrow); else if (statusEl.parentNode === barEl) statusHome.before(statusEl);
     if (tabsEl) { if (compact && wideBar.matches) barEl.insertBefore(tabsEl, barGrow); else if (tabsEl.parentNode === barEl) { if (tabsHome) tabsHome.before(tabsEl); else $('.app').append(tabsEl); } }
@@ -1958,12 +1957,12 @@
     d.unlisten = () => { for (const [t, f2] of [['touchmove', move], ['touchend', end], ['touchcancel', end]]) node.removeEventListener(t, f2); };
     d.timer = setTimeout(() => { if (drag === d && !d.on) begin(); }, HOLD_MS);
   }
-  // Drag across empty time (issue 111, switch full-editing): a mouse drag, or a finger held then dragged, over empty
+  // Drag across empty time (issue 111, on for everyone): a mouse drag, or a finger held then dragged, over empty
   // time in Day / 3 Day / Week marks a span and opens New event set to it. A plain tap still adds an event at that spot.
   let pick = null;
   const pickAt = (col, y) => Math.max(0, Math.min(1440, (y - col.getBoundingClientRect().top) / HOUR * 60));
   function pickStart(target, y, touch) {
-    if (!fullEdit() || mode === 'month' || sheetOpen || drag || pick) return null;
+    if (mode === 'month' || sheetOpen || drag || pick) return null;
     const col = target.closest?.('.col'); if (!col || target.closest('.blk, button')) return null;
     return (pick = { col, y0: y, y, touch, on: false });
   }
