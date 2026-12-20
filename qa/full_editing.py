@@ -110,7 +110,7 @@ def main():
         check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
 
         # Contract 1.9: event details read and written.
-        check('Google lists the details it can write, Outlook its own', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'reminders', 'visibility']
+        check('Google lists the details it can write, Outlook its own', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'recurrence', 'reminders', 'visibility']
               and cals['live:microsoft:me@outlook.com']['features'] == ['busy', 'meet', 'reminders', 'reminders_one', 'visibility'])
         trip = ev['google-3']
         check('an event carries its colour, Free and Private', (trip['color_id'], trip['busy'], trip['visibility']) == ('11', False, 'private')
@@ -147,6 +147,21 @@ def main():
         check('an unknown end zone is refused', status == 400 and bad['code'] == 'invalid_time_zone')
         status, bad = req('/api/live/create', {**base, 'time_zone': 'Mars/Olympus', 'end': '2026-12-03T11:00'})
         check('an unknown start zone alone is refused too', status == 400 and bad['code'] == 'invalid_time_zone')
+
+        # Part 1 (contract 1.10): repeats on Google: a new weekly event, a series' rule changed, a bad rule refused.
+        g.calls.clear()
+        status, _ = req('/api/live/create', {**base, 'end': '2026-12-03T11:00', 'recurrence': ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR;UNTIL=20270131T165900Z']})
+        check('a repeat reaches the source on create', status == 200 and g.calls[-1][1]['recurrence'] == ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR;UNTIL=20270131T165900Z'])
+        status, _ = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'title': 'Standup', 'recurrence': ['RRULE:FREQ=DAILY']})
+        last = g.calls[-1][1]
+        check('a series rule change goes to the series, with no time shift', status == 200 and last['scope'] == 'series'
+              and last['recurrence'] == ['RRULE:FREQ=DAILY'] and last['title'] == 'Standup' and 'shift_start_minutes' not in last)
+        status, _ = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'recurrence': []})
+        check('[] stops a series repeating', status == 200 and g.calls[-1][1]['recurrence'] == [])
+        status, bad = req('/api/live/create', {**base, 'end': '2026-12-03T11:00', 'recurrence': ['RRULE:FREQ=WEEKLY<script>']})
+        check('a bad rule is refused', status == 400 and bad['code'] == 'invalid_recurrence')
+        status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'title': 'x'})
+        check('a series save with neither a shift nor a rule is refused', status == 400 and bad['code'] == 'nothing_to_change')
     finally:
         proc.kill()
     print('full editing: all checks passed')

@@ -785,6 +785,71 @@
     if (feats.includes('meet') && f.meet.checked && !f.meet.closest('label').hidden) out.add_meet = true;
     return out;
   }
+  // ---- Repeats on Google calendars (part 1, contract 1.10): presets, every weekday, or custom (every N days / weeks /
+  // months / years, weekdays), each with an end (never, on a date, after N times). Sent as one RRULE. ----
+  const RDAYS = [['MO', 'Mon'], ['TU', 'Tue'], ['WE', 'Wed'], ['TH', 'Thu'], ['FR', 'Fri'], ['SA', 'Sat'], ['SU', 'Sun']];
+  const GREPEAT_FIELD = `<div class="field" data-grepeat-field hidden>Repeat<select name="grepeat"></select>
+        <div data-gcustom hidden><div class="two wc-even"><label class="field">Every<input type="number" name="ginterval" min="1" max="99" value="1"></label>
+          <label class="field">Unit<select name="gunit"><option value="DAILY">days</option><option value="WEEKLY" selected>weeks</option><option value="MONTHLY">months</option><option value="YEARLY">years</option></select></label></div>
+          <div class="wc-gdays" data-gdays>${RDAYS.map(([k, t]) => `<label class="check"><input type="checkbox" name="gday" value="${k}"> ${t}</label>`).join('')}</div></div>
+        <div class="two wc-even" data-gends hidden><label class="field">Ends<select name="gend"><option value="never">Never</option><option value="on">On a date</option><option value="after">After</option></select></label>
+          <label class="field" data-gend-on hidden>On<input type="date" name="guntil"></label><label class="field" data-gend-after hidden>Times<input type="number" name="gcount" min="1" max="999" value="10"></label></div></div>`;
+  const dowCode = (day) => RDAYS[(new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7][0];
+  function grepeatForm(f, e) {
+    f.grep = true;
+    const fill = () => {
+      const day = f.day.value || todayKey(), dn = RDAYS.find((d) => d[0] === dowCode(day))[1];
+      const keep = e?.live?.recurring, was = f.grepeat.value;
+      f.grepeat.innerHTML = `${keep ? '<option value="keep">Keep the repeat as it is</option>' : ''}<option value="none">${keep ? 'Stop repeating' : 'Doesn’t repeat'}</option><option value="daily">Every day</option><option value="weekly">Every week on ${dn}</option><option value="weekdays">Every weekday (Mon–Fri)</option><option value="monthly">Every month</option><option value="yearly">Every year</option><option value="custom">Custom…</option>`;
+      f.grepeat.value = was && [...f.grepeat.options].some((o) => o.value === was) ? was : keep ? 'keep' : 'none';
+    };
+    const syncR = () => {
+      const v = f.grepeat.value;
+      f.querySelector('[data-gcustom]').hidden = v !== 'custom';
+      f.querySelector('[data-gdays]').hidden = f.gunit.value !== 'WEEKLY';
+      f.querySelector('[data-gends]').hidden = ['keep', 'none'].includes(v);
+      f.querySelector('[data-gend-on]').hidden = f.gend.value !== 'on';
+      f.querySelector('[data-gend-after]').hidden = f.gend.value !== 'after';
+      if (v === 'custom' && ![...f.querySelectorAll('[name=gday]')].some((c) => c.checked)) for (const c of f.querySelectorAll('[name=gday]')) c.checked = c.value === dowCode(f.day.value || todayKey());
+    };
+    const syncF = () => {
+      const feats = calFeatures(f.cal ? f.cal.value : e?.cal);
+      f.querySelector('[data-grepeat-field]').hidden = !feats.includes('recurrence');
+    };
+    fill(); syncR(); syncF();
+    for (const n of [f.grepeat, f.gunit, f.gend]) n.addEventListener('change', syncR);
+    f.day.addEventListener('change', () => { fill(); syncR(); });
+    f.cal?.addEventListener('change', syncF);
+  }
+  // [rule] for the chosen repeat, [] to stop one, null to leave it, false when something is missing (said on the form).
+  function grepeatRule(f) {
+    if (f.querySelector('[data-grepeat-field]').hidden) return null;
+    const v = f.grepeat.value;
+    if (v === 'keep') return null;
+    if (v === 'none') return f.grepeat.querySelector('[value=keep]') ? [] : null;
+    let r = { daily: 'FREQ=DAILY', weekly: `FREQ=WEEKLY;BYDAY=${dowCode(f.day.value)}`, weekdays: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', monthly: 'FREQ=MONTHLY', yearly: 'FREQ=YEARLY' }[v];
+    if (v === 'custom') {
+      const n = Math.round(+f.ginterval.value);
+      if (!(n >= 1 && n <= 99)) { say('Repeat every 1 to 99.'); return false; }
+      r = `FREQ=${f.gunit.value}${n > 1 ? `;INTERVAL=${n}` : ''}`;
+      if (f.gunit.value === 'WEEKLY') {
+        const days = [...f.querySelectorAll('[name=gday]:checked')].map((c) => c.value);
+        if (!days.length) { say('Pick at least one day.'); return false; }
+        r += `;BYDAY=${days.join(',')}`;
+      }
+    }
+    if (f.gend.value === 'on') {
+      if (!f.guntil.value || f.guntil.value < f.day.value) { say('Pick an end date on or after the start.'); return false; }
+      // A timed event's last repeat may start any time that day, in the event's own zone.
+      const until = f.allDay.checked ? f.guntil.value.replace(/-/g, '') : instantOf(f.guntil.value, '23:59', formZones(f)[0]).replace(/[-:]/g, '').slice(0, 15) + 'Z';
+      r += `;UNTIL=${until}`;
+    } else if (f.gend.value === 'after') {
+      const c = Math.round(+f.gcount.value);
+      if (!(c >= 1 && c <= 999)) { say('End after 1 to 999 times.'); return false; }
+      r += `;COUNT=${c}`;
+    }
+    return [`RRULE:${r}`];
+  }
   function duplicate(btn) {
     const e = evById(btn.dataset.dup); if (!e) return;
     openForm(null, { dup: e });
@@ -844,6 +909,7 @@
         <div class="two"><label class="field">Starts<input type="date" name="day" value="${day}" required></label><label class="field t">Time<input type="time" name="start" value="${hhmm(sm)}" step="300"></label></div>
         <div class="two"><label class="field">Ends<input type="date" name="endDay" value="${endDay}" required></label><label class="field t">Time<input type="time" name="end" value="${hhmm(em)}" step="300"></label></div>
         ${hasLocal && (!e || e.live?.local) ? repeatSel : ''}
+        ${fullEdit() && (!e || !e.live?.local) ? GREPEAT_FIELD : ''}
         <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
         ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
@@ -860,6 +926,8 @@
     f.cal?.addEventListener('change', syncRep); syncRep();
     if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
     if (f.querySelector('[data-details]')) detailsForm(f, src, e);
+    if (f.querySelector('[data-grepeat-field]')) grepeatForm(f, e);
+    f.dataset.times = [f.day.value, f.start.value, f.endDay.value, f.end.value, f.allDay.checked].join('|');
     f.day.addEventListener('change', () => { if (f.endDay.value < f.day.value) f.endDay.value = f.day.value; });
     f.addEventListener('submit', (ev) => { ev.preventDefault(); save(f, e); });
     showSheet();
@@ -892,6 +960,16 @@
       }
     }
     Object.assign(body, detailBody(f, e));
+    // Repeats on Google (part 1, contract 1.10): a new event or a single one gets the rule; a repeating one changes its
+    // whole series (the times of this one are left as they were).
+    const rule = f.grep ? grepeatRule(f) : null;
+    if (rule === false) return;
+    if (rule && e?.live?.recurring) {
+      if ([f.day.value, f.start.value, f.endDay.value, f.end.value, f.allDay.checked].join('|') !== f.dataset.times) return say('Change the repeat on its own, then the times.');
+      for (const k of ['start', 'end', 'time_zone', 'end_time_zone', 'color', 'busy', 'visibility', 'reminders', 'add_meet']) delete body[k];
+      body.scope = 'series';
+    }
+    if (rule) body.recurrence = rule.length ? rule : [];
     if (f.guests) {
       // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
       // own row stays on the event.
