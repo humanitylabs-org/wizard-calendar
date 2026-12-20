@@ -77,7 +77,7 @@ SWITCHES = [
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
     {'id': 'full-editing', 'name': 'Edit like Google Calendar',
      'description': 'More of what Google Calendar does: add and remove guests (Send / Don\'t send on Google) and see each answer; '
-                    'on Google also Google Meet, an event\'s own reminders, colour, Busy / Free and visibility; Duplicate an event, '
+                    'on Google also Google Meet, an event\'s own reminders, colour, Busy / Free, visibility and start / end time zones; Duplicate an event, '
                     'search your events, and drag across empty time to add an event there. More parts follow on the same switch.',
      'default': False, 'reason': 'experimental', 'issues': ['humanitylabs-org/wizard-calendar#111']},
 ]
