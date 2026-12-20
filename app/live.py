@@ -176,7 +176,8 @@ def _iso(value, all_day):
 
 
 # Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
-DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone', 'recurrence', 'series_move_day')
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone', 'recurrence', 'series_move_day',
+                   'following')
 COLORS = tuple(str(n) for n in range(1, 12))
 VISIBILITY = ('default', 'public', 'private')
 RRULE_CHARS = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=;,+-')
@@ -453,9 +454,12 @@ class Live:
         fields = self._fields(body, True)
         if not {k: v for k, v in fields.items() if k != 'send_updates'}:
             raise LiveError(400, 'nothing_to_change', 'Nothing to change.')
-        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), **fields}, OWNER)
+        # "This and following" (issue 111 part 3, contract 1.12): this repeat and every later one; the source splits
+        # the series there and refuses it when it can't.
+        following = {'scope': 'following'} if body.get('scope') == 'following' else {}
+        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), **fields, **following}, OWNER)
         self.changed()
-        return {'updated': True}
+        return {'updated': True, **following}
 
     def update_series(self, sid, email, body):
         """Move every repeat of a series by the same minutes (drag with "All events", issue 33). The source app moves the
@@ -470,10 +474,13 @@ class Live:
             if value:
                 shifts[name] = value
         # A new repeat rule for the whole series (issue 111, contract 1.10), with the text fields changed in the same save.
-        # A drag's series move keeps ignoring other fields, as before.
-        extra = self._fields({k: body[k] for k in ('title', 'location', 'description', 'attendees', 'recurrence') if k in body}, True) \
-            if 'recurrence' in body else {}
-        if not shifts and 'recurrence' not in extra:
+        # Edit with All events on a source with `following` (contract 1.12) also changes every repeat's details without a
+        # new rule; an older source refuses a change it can't make. A drag's series move (a shift) keeps ignoring other
+        # fields, as before.
+        keys = ('title', 'location', 'description', 'attendees', 'recurrence') + (() if shifts else ('color', 'busy', 'visibility', 'reminders', 'add_meet'))
+        extra = self._fields({k: body[k] for k in keys if k in body}, True) if 'recurrence' in body or not shifts else {}
+        extra.pop('send_updates', None)
+        if not shifts and not extra:
             raise LiveError(400, 'nothing_to_change', 'Nothing to change.')
         self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), 'scope': 'series', **shifts, **extra, **self._send(body)}, OWNER)
         self.changed()
@@ -481,9 +488,14 @@ class Live:
 
     def delete(self, body):
         sid, email = self._target(body)
-        self.sources[sid].call('POST', '/v1/calendar_delete_event', {'account': email, **self._ids(body), **self._send(body)}, OWNER)
+        # Of a repeat (contract 1.12): only it (default), it and every later one, or every repeat.
+        scope = body.get('scope') or 'occurrence'
+        if scope not in ('occurrence', 'following', 'series'):
+            raise LiveError(400, 'invalid_scope', 'Delete this event, this and following, or all events.')
+        extra = {} if scope == 'occurrence' else {'scope': scope}
+        self.sources[sid].call('POST', '/v1/calendar_delete_event', {'account': email, **self._ids(body), **self._send(body), **extra}, OWNER)
         self.changed()
-        return {'deleted': True}
+        return {'deleted': True, **extra}
 
     def respond(self, body):
         sid, email = self._target(body)

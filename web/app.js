@@ -592,10 +592,13 @@
     if (tell && !host.dataset.send) return askSend(host, 'Email the guests that it’s cancelled?', () => del(btn));
     const send = tell ? host.dataset.send : null; delete host.dataset.send;
     btn.disabled = true;
-    // A repeat on this Wizard's calendar (issue 58): only this one, or the whole series.
-    const which = e.live.local && e.live.recurring ? await askRepeat(e, {}, 'Delete a repeating event', 'Delete only this event, or every repeat?') : 'one';
+    // A repeat on this Wizard's calendar (issue 58): only this one, or the whole series. A source with `following`
+    // (issue 111 part 3) also deletes this one and every later one, or every repeat.
+    const asks = e.live.recurring && (e.live.local || (e.live.series_id && calFeatures(e.cal).includes('following')));
+    const which = asks ? await askRepeat(e, { sameDay: true }, 'Delete a repeating event', 'Delete only this event, or every repeat?') : 'one';
     if (!which) return;
-    try { await livePost('api/live/delete', { ...target(e), ...(which === 'all' ? { scope: 'series' } : {}), ...(send ? { send_updates: send } : {}) }); closeSheet(); toast(which === 'all' ? 'Every repeat deleted' : 'Event deleted'); await load(false); }
+    const scope = { all: { scope: 'series' }, following: { scope: 'following' } }[which] || {};
+    try { await livePost('api/live/delete', { ...target(e), ...scope, ...(send ? { send_updates: send } : {}) }); closeSheet(); toast({ all: 'Every repeat deleted', following: 'This and following deleted' }[which] || 'Event deleted'); await load(false); }
     catch (err) { btn.disabled = false; if (sheetOpen) say(err.message); else toast(err.message); }
   }
   // ---- Edit like Google Calendar (issue 111, switch full-editing): guests, Duplicate, Search, drag across empty time ----
@@ -971,12 +974,15 @@
     // whole series (the times of this one are left as they were).
     const rule = f.grep ? grepeatRule(f) : null;
     if (rule === false) return;
-    if (rule && e?.live?.recurring) {
-      if ([f.day.value, f.start.value, f.endDay.value, f.end.value, f.allDay.checked].join('|') !== f.dataset.times) return say('Change the repeat on its own, then the times.');
+    const sameTimes = [f.day.value, f.start.value, f.endDay.value, f.end.value, f.allDay.checked].join('|') === f.dataset.times;
+    // A source with `following` (issue 111 part 3) asks This event / This and following / All events before saving.
+    const following = !!(e?.live?.recurring && !local && e.live.series_id && calFeatures(e.cal).includes('following'));
+    if (rule && e?.live?.recurring && !following) {
+      if (!sameTimes) return say('Change the repeat on its own, then the times.');
       for (const k of ['start', 'end', 'time_zone', 'end_time_zone', 'color', 'busy', 'visibility', 'reminders', 'add_meet']) delete body[k];
       body.scope = 'series';
     }
-    if (rule) body.recurrence = rule.length ? rule : [];
+    if (rule) body.recurrence = rule;
     if (f.guests) {
       // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
       // own row stays on the event.
@@ -991,11 +997,20 @@
       body.send_updates = f.dataset.send;
     }
     delete f.dataset.send;
+    let saved = e ? 'Event saved' : 'Event added';
+    if (following) {
+      // A new repeat rule can't go on one repeat; every repeat keeps its own times (move those by dragging).
+      const which = await askRepeat(e, { sameDay: true }, 'Change a repeating event', 'Change only this event, or every repeat?',
+        { noOne: !!rule, allWhy: sameTimes ? '' : 'To move every repeat, drag it and pick All events.' });
+      if (!which) return;
+      if (which === 'all') { for (const k of ['start', 'end', 'time_zone', 'end_time_zone']) delete body[k]; body.scope = 'series'; saved = 'Every repeat saved'; }
+      if (which === 'following') { body.scope = 'following'; saved = 'This and following saved'; }
+    }
     const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
     try {
       if (e) await livePost('api/live/update', { ...target(e), ...body });
       else await livePost('api/live/create', { account: f.cal.value, ...body });
-      sel = f.day.value; closeSheet(); toast(e ? 'Event saved' : 'Event added'); await load(false);
+      sel = f.day.value; closeSheet(); toast(saved); await load(false);
     } catch (err) { btn.disabled = false; btn.textContent = e ? 'Save' : 'Add event'; if (sheetOpen) say(err.message); else toast(err.message); }
   }
   function connect(source, backToSettings) {
@@ -1799,14 +1814,19 @@
   // moves the whole series by the same minutes through the source app (contract 1.5 `scope: series`): offered when the
   // source names the series (`series_id`) and the drop keeps the event on its own day; otherwise it says where to do it.
   // Resolves 'one', 'all' or null (Cancel, Esc, Back).
-  function askRepeat(e, shift, title = 'Change a repeating event', ask = 'Change only this event, or every repeat?') {
+  // A source with `following` (issue 111 part 3, contract 1.12) also offers "This and following": this repeat and every
+  // later one, the earlier ones left as they were. opt.noOne hides This event (a new repeat rule can't go on one
+  // repeat); opt.allWhy says why All events can't do this change.
+  function askRepeat(e, shift, title = 'Change a repeating event', ask = 'Change only this event, or every repeat?', opt = {}) {
     // This Wizard's own calendar (issue 58) moves, changes and deletes every repeat itself, also to another day.
-    const why = e.live.local ? '' : !shift ? 'To move every repeat of an all-day event, use Google Calendar or Outlook.'
+    const why = opt.allWhy || (e.live.local ? '' : !shift ? 'To move every repeat of an all-day event, use Google Calendar or Outlook.'
       : !e.live.series_id ? 'Moving every repeat needs a newer Google or Microsoft app on this Wizard; until then, do that in Google Calendar or Outlook.'
-        : !shift.sameDay ? 'All events can move to another time on the same day. To move every repeat to another day, use Google Calendar or Outlook.' : '';
+        : !shift.sameDay ? 'All events can move to another time on the same day. To move every repeat to another day, use Google Calendar or Outlook.' : '');
+    const following = !e.live.local && !!e.live.series_id && calFeatures(e.cal).includes('following');
+    if (following) ask = ask.replace(', or every repeat?', ', this and the ones after it, or every repeat?');
     return new Promise((done) => {
       $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>${esc(title)}</h2><p class="note" data-repeat-ask>${esc(ask)}${why ? ` ${esc(why)}` : shift?.start != null ? ' Every repeat moves by the same amount.' : ''}</p>
-        <div class="live-acts"><button class="btn" data-repeat="cancel">Cancel</button><button class="btn" data-repeat="all"${why ? ` disabled title="${esc(why)}"` : ''}>All events</button><button class="btn primary" data-repeat="one">This event</button></div>`;
+        <div class="live-acts"><button class="btn" data-repeat="cancel">Cancel</button><button class="btn" data-repeat="all"${why ? ` disabled title="${esc(why)}"` : ''}>All events</button>${following ? '<button class="btn" data-repeat="following">This and following</button>' : ''}${opt.noOne ? '' : '<button class="btn primary" data-repeat="one">This event</button>'}</div>`;
       showSheet();
       if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
       repeatAsk = done;
@@ -1820,6 +1840,12 @@
       shift_start_minutes: k * shift.start, shift_end_minutes: k * shift.end });
     const [doIt, undoIt] = which === 'all' ? [series(1), series(-1)] : [{ ...target(e), ...next }, { ...target(e), ...prev }];
     try {
+      if (which === 'following') {
+        // This repeat and every later one move (the source splits the series here); no Undo: that would join two series.
+        await livePost('api/live/update', { ...target(e), ...next, scope: 'following' });
+        await load(false).catch(() => {});
+        return toast(`This and following ${verb}`);
+      }
       await livePost('api/live/update', doIt);
       await load(false).catch(() => {});
       undoToast(which === 'all' ? `Every repeat ${verb}` : `Event ${verb}`, async () => {

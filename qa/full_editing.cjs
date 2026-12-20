@@ -26,7 +26,13 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
   const ready = (page) => page.waitForFunction(() => /visible events/.test(document.querySelector('[data-status]')?.textContent || ''));
   const posts = (page) => { const out = []; page.on('request', (r) => { if (r.method() === 'POST' && /api\/live\/(create|update|delete)$/.test(r.url())) out.push([r.url().split('/').pop(), r.postDataJSON()]); }); return out; };
   const M = (n) => `live:microsoft:me@outlook.com|primary|microsoft-${n}`;
-  const closed = (page) => page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
+  // Saving or deleting a repeat of the Google fake's Standup series asks This event / This and following / All events
+  // (part 3): these older checks are about one repeat, so they answer This event.
+  const closed = async (page) => {
+    await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden || document.querySelector('[data-repeat="one"]'));
+    if (await page.locator('[data-repeat="one"]').count()) await page.locator('[data-repeat="one"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
+  };
   const answer = async (page, which) => { await page.waitForSelector('[data-send-ask]'); await page.locator(`[data-send-ask] [data-send="${which}"]`).click(); };
   // The y of a wall time in the open Day / Week column.
   const yOf = (page, day, mins) => page.evaluate(([d, m]) => {
@@ -203,11 +209,20 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       await page.waitForSelector('[data-grepeat-field]');
       assert.equal(await page.inputValue('[name=grepeat]'), 'keep');
       await page.selectOption('[name=grepeat]', 'daily'); await page.selectOption('[name=gend]', 'after'); await page.fill('[name=gcount]', '20');
+      // A new rule never goes on one repeat; with the times changed too, only This and following can take it (part 3).
       await page.fill('[data-form] [name=start]', '08:30');
-      await page.locator('[data-form] [type=submit]').click();
-      assert.match(await page.locator('[data-c-msg]').last().textContent(), /Change the repeat on its own/);
-      await page.fill('[data-form] [name=start]', '09:00');
-      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'none'); await closed(page);
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'none');
+      await page.waitForSelector('[data-repeat="following"]');
+      assert.equal(await page.locator('[data-repeat="one"]').count(), 0, 'no This event for a new rule');
+      assert.equal(await page.locator('[data-repeat="all"]').isDisabled(), true, 'All events keeps every repeat\'s times');
+      await page.locator('[data-repeat="cancel"]').click(); await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-grepeat-field]');
+      await page.selectOption('[name=grepeat]', 'daily'); await page.selectOption('[name=gend]', 'after'); await page.fill('[name=gcount]', '20');
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'none');
+      await page.waitForSelector('[data-repeat="all"]:not([disabled])'); await page.locator('[data-repeat="all"]').click();
+      await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
       const ser = sent.at(-1)[1];
       assert.deepEqual([ser.scope, ser.recurrence, 'start' in ser, ser.id, ser.send_updates], ['series', ['RRULE:FREQ=DAILY;COUNT=20'], false, 'google-1', 'none']);
       checks.push(`${name}: Google repeats: weekly on create, custom every 2 weeks Mon/Wed/Fri until a date, a series changed to daily x20 (times untouched)`);
