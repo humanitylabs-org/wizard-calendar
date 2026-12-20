@@ -1789,8 +1789,10 @@
       : { start: wallStr(wallOf(d.e.start)), end: wallStr(wallOf(d.e.end)), time_zone: TZ, ...endZ };
     // Every repeat moves by the same minutes (issue 33): only a timed event that stays on its own day, because the
     // repeat rule (e.g. every Monday) is not rewritten.
-    const shift = t.allDay ? (d.e.live.local ? { start: t.n * 1440, end: t.n * 1440, sameDay: true } : null)
-      : { start: wallMins(wallOf(d.e.start), t.s), end: wallMins(wallOf(d.e.end), t.e), sameDay: t.s.day === wallOf(d.e.start).day };
+    // A source with series_move_day (issue 111 part 4) also moves a series to another day, all-day ones too.
+    const dayMove = d.e.live.local || calFeatures(d.e.cal).includes('series_move_day');
+    const shift = t.allDay ? (dayMove ? { start: t.n * 1440, end: t.n * 1440, sameDay: true } : null)
+      : { start: wallMins(wallOf(d.e.start), t.s), end: wallMins(wallOf(d.e.end), t.e), sameDay: dayMove || t.s.day === wallOf(d.e.start).day };
     dropSave(d.e, next, prev, d.kind === 'resize' ? 'resized' : 'moved', shift);
   }
   // Repeating events: ask before changing. "This event" changes one occurrence by its own id. "All events" (issue 33)

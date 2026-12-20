@@ -212,6 +212,28 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       assert.deepEqual([ser.scope, ser.recurrence, 'start' in ser, ser.id, ser.send_updates], ['series', ['RRULE:FREQ=DAILY;COUNT=20'], false, 'google-1', 'none']);
       checks.push(`${name}: Google repeats: weekly on create, custom every 2 weeks Mon/Wed/Fri until a date, a series changed to daily x20 (times untouched)`);
 
+      // Part 4: drag the Monday Standup series to Tuesday with All events (desktop mouse; the series moves a day).
+      if (!mobile) {
+        await openAt(page, 'day=2026-11-02');
+        await page.locator('[data-mode="week"]').click();
+        const blk = page.locator(`[data-tin] .blk[data-ev="${G(1)}"]`);
+        await blk.waitFor();
+        await blk.scrollIntoViewIfNeeded();
+        const bb = await blk.boundingBox();
+        const tue = await page.evaluate(() => { const r = document.querySelector('[data-tin] .col[data-col="2026-11-03"]').getBoundingClientRect(); return r.left + r.width / 2; });
+        const x0 = bb.x + 5, y0 = bb.y + Math.min(5, bb.height / 2);
+        await page.mouse.move(x0, y0); await page.mouse.down();
+        for (let i = 1; i <= 8; i++) await page.mouse.move(x0 + (tue - x0) * i / 8, y0);
+        await page.mouse.up();
+        await page.waitForSelector('[data-repeat="all"]');
+        assert.equal(await page.locator('[data-repeat="all"]').isDisabled(), false, 'All events can move the series to Tuesday');
+        await page.locator('[data-repeat="all"]').click();
+        await page.waitForFunction(() => /Every repeat moved/.test(document.body.textContent));
+        const mv = sent.at(-1)[1];
+        assert.deepEqual([mv.scope, mv.id, mv.shift_start_minutes, mv.shift_end_minutes], ['series', 'google-standup', 1440, 1440]);
+        checks.push(`${name}: dragging the Monday series to Tuesday with All events moves every repeat a day`);
+      }
+
       // Outlook (wizard-microsoft 1.9): Teams meeting, one reminder, Busy / Free, visibility; no colour, no zone pickers.
       await openAt(page, `event=${encodeURIComponent(M(1))}&day=2026-11-02`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
