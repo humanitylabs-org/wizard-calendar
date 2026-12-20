@@ -692,7 +692,8 @@ def view(start=None, end=None, caller=None, suggest=True, wait=True):
         # Connected accounts calendars (issue 31): read-only, next to Google and Microsoft. An account that is also
         # connected in the Google app shows once, from the Google app, where it can be changed.
         first, last = live_range or _live_range(start, end)
-        shared = CONNECTED.window(first, last, skip_emails=[a['email'] for a in accounts if a.get('source') == 'google' and a.get('calendar')], wait=wait)
+        shared = CONNECTED.window(first, last, skip_emails=[a['email'] for a in accounts if a.get('source') == 'google' and a.get('calendar')], wait=wait,
+                                  skip_microsoft=[a['email'] for a in accounts if a.get('source') == 'microsoft' and a.get('calendar')])
         stale = stale or bool(shared.get('stale'))
         # Issue 52: an old snapshot synced from Connected accounts (before 0.3.11) holds the same calendars as
         # 'google:' + sha256([account, calendar id]); the live copy is 'ca:' + the first 32 hex of that same hash.
