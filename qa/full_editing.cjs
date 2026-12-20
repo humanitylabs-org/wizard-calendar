@@ -177,12 +177,21 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       const off = sent.at(-1)[1];
       assert.deepEqual(off.reminders, []);
       for (const k of ['color', 'busy', 'visibility', 'add_meet']) assert.equal(k in off, false, `${k} not sent when unchanged`);
-      // Outlook lists none of these: no detail controls on a Microsoft event.
+      // Outlook (wizard-microsoft 1.9): Teams meeting, one reminder, Busy / Free, visibility; no colour, no zone pickers.
       await openAt(page, `event=${encodeURIComponent(M(1))}&day=2026-11-02`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
-      await page.waitForSelector('[data-guests-field]');
-      assert.equal(await page.locator('[data-details]').isVisible(), false, 'Outlook: no detail controls');
-      await page.locator('[data-close]').click();
+      await page.waitForSelector('[data-details]');
+      for (const sel of ['[data-meet-field]', '[data-rem-field]', '[data-busy-field]', '[data-vis-field]']) assert.ok(await page.locator(sel).isVisible(), `Outlook ${sel}`);
+      assert.equal(await page.locator('[data-colour-field]').isVisible(), false, 'Outlook: no colours');
+      assert.equal(await page.locator('[data-zone-field]').isVisible(), false, 'Outlook: no zone pickers');
+      assert.equal((await page.locator('[data-meet-label]').textContent()).trim(), 'Add Teams meeting');
+      await page.selectOption('[data-form] [name=remAdd]', '30'); await page.selectOption('[data-form] [name=remAdd]', '1440');
+      assert.deepEqual(await page.locator('[data-rem-list] span').allInnerTexts(), ['1 day before'], 'Outlook keeps one reminder');
+      await page.locator('[data-form] [name=meet]').check(); await page.selectOption('[data-form] [name=busy]', '0');
+      if (shots && name === 'phone') { await page.locator('[data-details]').scrollIntoViewIfNeeded(); await page.screenshot({path: path.join(shots, 'outlook-details.png')}); }
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      const ms = sent.at(-1)[1];
+      assert.deepEqual([ms.busy, ms.reminders, ms.add_meet, 'color' in ms, 'end_time_zone' in ms, 'send_updates' in ms], [false, [1440], true, false, false, false]);
       // Time zones (part 12): a flight from Bangkok that lands in Tokyo keeps both zones; its times show in them.
       await openAt(page, `event=${encodeURIComponent(G(4))}&day=2026-11-12`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-ev-zone]');

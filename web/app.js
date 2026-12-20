@@ -515,7 +515,7 @@
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
       ${detailRows(e)}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
-      <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">Join Meet</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
+      <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">${cal?.source === 'microsoft' ? 'Join meeting' : 'Join Meet'}</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
       ${e.live ? liveActions(e) : readOnlyNote(cal)}${fullEdit() && liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
@@ -697,7 +697,7 @@
     return out.map(([k, v, a]) => `<div class="row" ${a}><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('');
   }
   const DETAIL_FIELD = `<div data-details>
-        <div class="field" data-meet-field>Video call<label class="check"><input type="checkbox" name="meet"> Add Google Meet</label><p class="note" data-meet-has hidden>This event has a Google Meet link.</p></div>
+        <div class="field" data-meet-field>Video call<label class="check"><input type="checkbox" name="meet"> <span data-meet-label>Add Google Meet</span></label><p class="note" data-meet-has hidden>This event has an online meeting link.</p></div>
         <div class="field" data-rem-field>Reminders<ul class="wc-glist" data-rem-list></ul><p class="note" data-rem-none></p>
           <select name="remAdd" aria-label="Add a reminder"><option value="">Add a reminder…</option>${REM_PRESETS.map((m) => `<option value="${m}">${remText(m)}</option>`).join('')}<option value="off">No reminders</option><option value="default">Calendar’s usual reminders</option></select></div>
         <div class="field" data-colour-field>Colour<div class="wc-swatches" role="radiogroup" aria-label="Colour">${[['', 'Calendar colour', '']].concat(GCOLOURS).map(([id, name, v]) => `<label class="wc-sw" title="${name}"><input type="radio" name="colour" value="${id}" aria-label="${name}"><i${v ? ` style="background:${v}"` : ' class="cal"'}></i></label>`).join('')}</div></div>
@@ -713,11 +713,14 @@
       none.textContent = f.rem.list === null ? 'Your calendar’s usual reminders.' : f.rem.list.length ? '' : 'No reminders for this event.';
       none.hidden = !none.textContent;
     };
+    const remOne = () => calFeatures(f.cal ? f.cal.value : e?.cal).includes('reminders_one');
     f.remAdd.addEventListener('change', () => {
       const v = f.remAdd.value; f.remAdd.value = ''; if (!v) return;
       f.rem.touched = true;
       if (v === 'off') f.rem.list = [];
       else if (v === 'default') f.rem.list = null;
+      // Outlook keeps one reminder per event (feature reminders_one): a new pick replaces the old one.
+      else if (remOne()) f.rem.list = [+v];
       else if ((f.rem.list || []).length >= 5) say('An event can have up to 5 reminders.');
       else f.rem.list = [...new Set([...(f.rem.list || []), +v])].sort((a, b) => a - b);
       draw();
@@ -758,6 +761,10 @@
       zf.hidden = !feats.includes('end_time_zone') || f.allDay.checked;
       if (tzNote) tzNote.hidden = !zf.hidden;
       rezone();
+      // Outlook's online meeting is Teams (Skype on personal accounts); Google's is Meet.
+      const ms = ((doc?.calendars || []).find((c) => c.id === (f.cal ? f.cal.value : e?.cal)) || {}).source === 'microsoft';
+      f.querySelector('[data-meet-label]').textContent = ms ? 'Add Teams meeting' : 'Add Google Meet';
+      if (remOne() && (f.rem.list || []).length > 1) { f.rem.list = f.rem.list.slice(0, 1); draw(); }
       for (const [sel, feat] of [['[data-meet-field]', 'meet'], ['[data-rem-field]', 'reminders'], ['[data-colour-field]', 'color'], ['[data-busy-field]', 'busy'], ['[data-vis-field]', 'visibility']]) f.querySelector(sel).hidden = !feats.includes(feat);
       f.querySelector('[data-details]').hidden = !feats.length;
     };
