@@ -110,7 +110,7 @@ def main():
         check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
 
         # Contract 1.9: event details read and written.
-        check('Google lists the details it can write, Outlook its own', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'recurrence', 'reminders', 'series_move_day', 'visibility']
+        check('Google lists the details it can write, Outlook its own', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'following', 'meet', 'recurrence', 'reminders', 'series_move_day', 'visibility']
               and cals['live:microsoft:me@outlook.com']['features'] == ['busy', 'meet', 'reminders', 'reminders_one', 'visibility'])
         trip = ev['google-3']
         check('an event carries its colour, Free and Private', (trip['color_id'], trip['busy'], trip['visibility']) == ('11', False, 'private')
@@ -160,8 +160,29 @@ def main():
         check('[] stops a series repeating', status == 200 and g.calls[-1][1]['recurrence'] == [])
         status, bad = req('/api/live/create', {**base, 'end': '2026-12-03T11:00', 'recurrence': ['RRULE:FREQ=WEEKLY<script>']})
         check('a bad rule is refused', status == 400 and bad['code'] == 'invalid_recurrence')
-        status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'title': 'x'})
-        check('a series save with neither a shift nor a rule is refused', status == 400 and bad['code'] == 'nothing_to_change')
+        status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series'})
+        check('a series save with nothing to change is refused', status == 400 and bad['code'] == 'nothing_to_change')
+
+        # Part 3 (contract 1.12): This and following, and Edit > All events with details only.
+        g.calls.clear()
+        status, _ = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'title': 'Standup', 'color': '3', 'busy': False, 'send_updates': 'none'})
+        last = g.calls[-1][1]
+        check('every repeat\'s details go to the series', status == 200 and (last['scope'], last['title'], last['color'], last['busy'], last['send_updates'])
+              == ('series', 'Standup', '3', False, 'none') and 'shift_start_minutes' not in last)
+        status, value = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'following', 'title': 'Standup (new room)',
+                                                 'start': '2026-11-10T10:00', 'end': '2026-11-10T10:15', 'time_zone': 'Asia/Bangkok'})
+        last = g.calls[-1][1]
+        check('This and following reaches the source with this repeat\'s new times', status == 200 and value.get('scope') == 'following'
+              and (last['scope'], last['id'], last['title'], last['start'], last['time_zone']) == ('following', 'google-1', 'Standup (new room)', '2026-11-10T10:00:00', 'Asia/Bangkok'))
+        status, _ = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'following', 'recurrence': ['RRULE:FREQ=DAILY;COUNT=3']})
+        check('a new rule from here on', status == 200 and (g.calls[-1][1]['scope'], g.calls[-1][1]['recurrence']) == ('following', ['RRULE:FREQ=DAILY;COUNT=3']))
+        sent = []
+        for scope in ('following', 'series', None):
+            status, value = req('/api/live/delete', {**G, 'id': 'google-1', **({'scope': scope} if scope else {}), 'send_updates': 'none'})
+            sent.append((status, g.calls[-1][1].get('scope'), g.calls[-1][1].get('send_updates')))
+        check('delete this and following, every repeat, or only this one', sent == [(200, 'following', 'none'), (200, 'series', 'none'), (200, None, 'none')])
+        status, bad = req('/api/live/delete', {**G, 'id': 'google-1', 'scope': 'later'})
+        check('an unknown delete scope is refused', status == 400 and bad['code'] == 'invalid_scope')
     finally:
         proc.kill()
     print('full editing: all checks passed')
