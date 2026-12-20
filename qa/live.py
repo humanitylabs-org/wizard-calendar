@@ -52,7 +52,9 @@ class Fake:
              'attendees': [{'email': email, 'self': True, 'response': 'none'}, {'email': 'anna@example.com', 'name': 'Anna', 'organizer': True, 'response': 'accepted'}],
              'is_organizer': False, 'my_response': 'none', 'link': 'javascript:alert(1)', 'online_meeting': {'url': 'https://meet.example/x'}},
             {'id': f'{sid}-3', 'calendar_id': 'primary', 'title': 'Trip', 'all_day': True, 'start': {'date': '2026-11-06'}, 'end': {'date': '2026-11-08'},
-             'by_agent': True},
+             'by_agent': True,
+             # Contract 1.9 (issue 111): the Google fake's trip has its own colour (Tomato), shows Free and is private.
+             **({'color': '11', 'busy': False, 'visibility': 'private'} if sid == 'google' else {})},
         ]
         fake = self
 
@@ -74,7 +76,7 @@ class Fake:
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
                                  'calendar_access': {'level': fake.level, 'label': fake.level},
                                  # Contract 1.8 (issue 111): the Google fake can save without mailing guests; Outlook can't.
-                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates'] if sid == 'google' else []}})
+                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates', 'color', 'busy', 'visibility', 'reminders', 'meet'] if sid == 'google' else []}})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))

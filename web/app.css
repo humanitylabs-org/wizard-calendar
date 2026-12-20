@@ -510,6 +510,14 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .sheet .wc-gadd { display: flex; gap: 8px; margin-top: 6px; }
 .sheet .wc-gadd { align-items: center; }
 .sheet .wc-gadd input { flex: 1; min-width: 0; margin-top: 0; }
+.sheet .wc-swatches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.sheet .wc-sw { position: relative; display: inline-flex; width: 32px; height: 32px; }
+.sheet .wc-sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.sheet .wc-sw i { width: 100%; height: 100%; border-radius: 50%; box-sizing: border-box; }
+.sheet .wc-sw i.cal { border: 2px dashed var(--line-2); }
+.sheet .wc-sw input:checked + i { outline: 2px solid var(--ink); outline-offset: 2px; }
+.sheet .wc-sw input:focus-visible + i { outline: 2px solid var(--violet); outline-offset: 2px; }
+.sheet [data-rem-field] select { margin-top: 6px; }
 .sheet .wc-search input { width: 100%; }
 .sheet .wc-results { list-style: none; margin: 8px 0 0; padding: 0; }
 .sheet .wc-hit { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 2px; border-top: 1px solid var(--line); text-align: left; color: var(--ink); }

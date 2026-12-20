@@ -464,6 +464,8 @@
     for (const c of doc.calendars || []) slot.set(c.id, /#holiday@/.test(c.id) ? 'var(--k-holiday)' : `var(--k${n++ % 5})`);
     for (const c of doc.calendars || []) c.color = slot.get(c.id);
     for (const e of doc.events || []) if (slot.has(e.cal)) e.color = slot.get(e.cal);
+    // An event's own colour (issue 111, contract 1.9), in the skin's palette.
+    if (fullEdit()) for (const e of doc.events || []) if (e.color_id && calFeatures(e.cal).includes('color')) e.color = gColour(e.color_id) || e.color;
   }
   function renderTodayBtn() { $('[data-today-num]').textContent = +todayKey().slice(8); }
   function goToday() {
@@ -505,12 +507,13 @@
     const desc = notesHtml(e);
     $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>${esc(e.title)}</h2>
       <div class="row"><span class="k">When</span><span class="v">${when}</span></div>
-      <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(e.color)}"></i>${esc(cal?.name || '')}</span></div>
+      <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(cal?.color || e.color)}"></i>${esc(cal?.name || '')}</span></div>
       ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${whereHtml(e.location)}</span></div>` : ''}
       ${e.attendees ? `<div class="row"><span class="k">Guests</span><span class="v">${e.attendees}</span></div>` : ''}
       ${fullEdit() && guestRows(e) ? `<div class="row" data-guest-answers><span class="k">Guests</span><span class="v">${guestRows(e)}</span></div>` : e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
       ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${desc}</span></div>` : ''}
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
+      ${detailRows(e)}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">Join Meet</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
       ${e.live ? liveActions(e) : readOnlyNote(cal)}${fullEdit() && liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
@@ -648,6 +651,87 @@
     });
     box.querySelector('[data-send="all"]').focus();
   }
+  // ---- Event details (contract 1.9, issue 111): Google Meet, the event's own reminders, colour, Busy / Free and
+  // visibility. Each control shows only for a calendar whose source app lists that feature. Colours keep Google's
+  // names but are drawn in the skin's palette, like calendars (no literal colours in an app). ----
+  const GCOLOURS = [['1', 'Lavender', 'color-mix(in oklab, var(--violet) 55%, var(--cyan))'], ['2', 'Sage', 'color-mix(in oklab, var(--green) 60%, var(--ink-3))'],
+    ['3', 'Grape', 'color-mix(in oklab, var(--violet) 55%, var(--pink))'], ['4', 'Flamingo', 'color-mix(in oklab, var(--pink) 60%, var(--amber))'],
+    ['5', 'Banana', 'var(--amber)'], ['6', 'Tangerine', 'color-mix(in oklab, var(--red) 50%, var(--amber))'], ['7', 'Peacock', 'var(--cyan)'],
+    ['8', 'Graphite', 'var(--ink-3)'], ['9', 'Blueberry', 'color-mix(in oklab, var(--violet) 70%, var(--ink-3))'], ['10', 'Basil', 'var(--green)'],
+    ['11', 'Tomato', 'var(--red)']];
+  const gColour = (id) => (GCOLOURS.find((c) => c[0] === id) || [])[2] || '';
+  const REM_PRESETS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+  function remText(m) {
+    if (!m) return 'At the start';
+    const [n, u] = m % 10080 === 0 ? [m / 10080, 'week'] : m % 1440 === 0 ? [m / 1440, 'day'] : m % 60 === 0 ? [m / 60, 'hour'] : [m, 'minute'];
+    return `${n} ${u}${n === 1 ? '' : 's'} before`;
+  }
+  const calFeatures = (calId) => (fullEdit() && ((doc?.calendars || []).find((c) => c.id === calId) || {}).features) || [];
+  function detailRows(e) {
+    if (!fullEdit() || !e.live || e.live.local) return '';
+    const f = calFeatures(e.cal), out = [];
+    if (f.includes('reminders') && Array.isArray(e.reminders)) out.push(['Reminders', e.reminders.length ? e.reminders.map(remText).join(', ') : 'None', 'data-ev-reminders']);
+    if (f.includes('color') && e.color_id) out.push(['Colour', (GCOLOURS.find((c) => c[0] === e.color_id) || [])[1], 'data-ev-colour']);
+    if (f.includes('busy') && e.busy === false) out.push(['Show as', 'Free', 'data-ev-busy']);
+    if (f.includes('visibility') && e.visibility && e.visibility !== 'default') out.push(['Visibility', e.visibility === 'private' ? 'Private' : 'Public', 'data-ev-visibility']);
+    return out.map(([k, v, a]) => `<div class="row" ${a}><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('');
+  }
+  const DETAIL_FIELD = `<div data-details>
+        <div class="field" data-meet-field>Video call<label class="check"><input type="checkbox" name="meet"> Add Google Meet</label><p class="note" data-meet-has hidden>This event has a Google Meet link.</p></div>
+        <div class="field" data-rem-field>Reminders<ul class="wc-glist" data-rem-list></ul><p class="note" data-rem-none></p>
+          <select name="remAdd" aria-label="Add a reminder"><option value="">Add a reminder…</option>${REM_PRESETS.map((m) => `<option value="${m}">${remText(m)}</option>`).join('')}<option value="off">No reminders</option><option value="default">Calendar’s usual reminders</option></select></div>
+        <div class="field" data-colour-field>Colour<div class="wc-swatches" role="radiogroup" aria-label="Colour">${[['', 'Calendar colour', '']].concat(GCOLOURS).map(([id, name, v]) => `<label class="wc-sw" title="${name}"><input type="radio" name="colour" value="${id}" aria-label="${name}"><i${v ? ` style="background:${v}"` : ' class="cal"'}></i></label>`).join('')}</div></div>
+        <div class="two"><label class="field" data-busy-field>Show as<select name="busy"><option value="1">Busy</option><option value="0">Free</option></select></label>
+          <label class="field" data-vis-field>Visibility<select name="visibility"><option value="default">Default</option><option value="public">Public</option><option value="private">Private</option></select></label></div>
+      </div>`;
+  function detailsForm(f, src, e) {
+    f.rem = { list: Array.isArray(src?.reminders) ? [...src.reminders] : null, touched: !e && !!src && Array.isArray(src.reminders) };
+    const draw = () => {
+      const ul = f.querySelector('[data-rem-list]'), none = f.querySelector('[data-rem-none]');
+      ul.innerHTML = (f.rem.list || []).map((m) => `<li class="wc-gchip"><span>${remText(m)}</span><button type="button" data-rem-remove="${m}" aria-label="Remove ${remText(m)}">✕</button></li>`).join('');
+      none.textContent = f.rem.list === null ? 'Your calendar’s usual reminders.' : f.rem.list.length ? '' : 'No reminders for this event.';
+      none.hidden = !none.textContent;
+    };
+    f.remAdd.addEventListener('change', () => {
+      const v = f.remAdd.value; f.remAdd.value = ''; if (!v) return;
+      f.rem.touched = true;
+      if (v === 'off') f.rem.list = [];
+      else if (v === 'default') f.rem.list = null;
+      else if ((f.rem.list || []).length >= 5) say('An event can have up to 5 reminders.');
+      else f.rem.list = [...new Set([...(f.rem.list || []), +v])].sort((a, b) => a - b);
+      draw();
+    });
+    f.querySelector('[data-rem-list]').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-rem-remove]'); if (!b) return;
+      f.rem.touched = true; f.rem.list = f.rem.list.filter((m) => m !== +b.dataset.remRemove); draw();
+    });
+    draw();
+    const colour = src?.color_id || '';
+    for (const r of f.querySelectorAll('[name=colour]')) r.checked = r.value === colour;
+    f.busy.value = src?.busy === false ? '0' : '1';
+    f.visibility.value = src?.visibility || 'default';
+    const has = !!(e && e.meet);
+    f.querySelector('[data-meet-has]').hidden = !has; f.meet.closest('label').hidden = has;
+    const sync = () => {
+      const feats = calFeatures(f.cal ? f.cal.value : e?.cal);
+      for (const [sel, feat] of [['[data-meet-field]', 'meet'], ['[data-rem-field]', 'reminders'], ['[data-colour-field]', 'color'], ['[data-busy-field]', 'busy'], ['[data-vis-field]', 'visibility']]) f.querySelector(sel).hidden = !feats.includes(feat);
+      f.querySelector('[data-details]').hidden = !feats.length;
+    };
+    f.cal?.addEventListener('change', sync); sync();
+  }
+  // Only what the owner changed (an edit) or set away from the usual (a new event) is sent.
+  function detailBody(f, e) {
+    if (!f.rem) return {};
+    const feats = calFeatures(e ? e.cal : f.cal.value), out = {};
+    const colour = f.querySelector('[name=colour]:checked')?.value ?? '';
+    if (feats.includes('color') && colour !== (e?.color_id || '')) out.color = colour;
+    const busy = f.busy.value === '1';
+    if (feats.includes('busy') && busy !== (e ? e.busy !== false : true)) out.busy = busy;
+    if (feats.includes('visibility') && f.visibility.value !== (e?.visibility || 'default')) out.visibility = f.visibility.value;
+    if (feats.includes('reminders') && f.rem.touched) out.reminders = f.rem.list === null ? 'default' : f.rem.list;
+    if (feats.includes('meet') && f.meet.checked && !f.meet.closest('label').hidden) out.add_meet = true;
+    return out;
+  }
   function duplicate(btn) {
     const e = evById(btn.dataset.dup); if (!e) return;
     openForm(null, { dup: e });
@@ -710,6 +794,7 @@
         <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
         ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
+        ${fullEdit() && (!e || !e.live?.local) ? DETAIL_FIELD : ''}
         ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
         <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. Times are ${esc(TZ)}.</p>
         <div class="live-acts"><div class="msg" data-c-msg role="status"></div><button class="btn primary" type="submit">${e ? 'Save' : 'Add event'}</button></div>
@@ -721,6 +806,7 @@
     const syncRep = () => { if (repF && f.cal) repF.hidden = !(cals.find((c) => c.id === f.cal.value) || {}).local; };
     f.cal?.addEventListener('change', syncRep); syncRep();
     if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
+    if (f.querySelector('[data-details]')) detailsForm(f, src, e);
     f.day.addEventListener('change', () => { if (f.endDay.value < f.day.value) f.endDay.value = f.day.value; });
     f.addEventListener('submit', (ev) => { ev.preventDefault(); save(f, e); });
     showSheet();
@@ -750,6 +836,7 @@
         if (which === 'all') body.scope = 'series'; else delete body.repeat;
       }
     }
+    Object.assign(body, detailBody(f, e));
     if (f.guests) {
       // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
       // own row stays on the event.
@@ -926,7 +1013,7 @@
     if (wholeWeeks()) await loadPrefs();
     placeChrome();
     // The arrows follow the switches even before the events arrive (issue 89: opening straight into Week kept « ‹ › »).
-    if (was !== JSON.stringify(switches) || wasPref !== weekPref) { applyMode(); if (doc) renderView(); }
+    if (was !== JSON.stringify(switches) || wasPref !== weekPref) { applyMode(); if (doc) { skinColours(); renderView(); } }
   }
   async function loadPrefs() {
     try {

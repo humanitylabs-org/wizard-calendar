@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Edit like Google Calendar (issue 111, switch full-editing), the box half: each guest's answer in the events, search
 (GET api/search: off while the switch is off; every word in title, place, notes or guests), and the owner's Send /
-Don't send (contract 1.8 send_updates) passed to the source app. Synthetic fakes only (qa/live.py's Fake), no network.
+Don't send (contract 1.8 send_updates) passed to the source app, and event details (contract 1.9: colour, Busy / Free,
+visibility, reminders, Google Meet) read and written. Synthetic fakes only (qa/live.py's Fake), no network.
 
 python3 qa/full_editing.py
 """
@@ -107,6 +108,29 @@ def main():
         check('an unknown choice is refused', status == 400 and bad['code'] == 'invalid_send_updates')
         status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'send_updates': 'none'})
         check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
+
+        # Contract 1.9: event details read and written.
+        check('Google lists the details it can write, Outlook none', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'meet', 'reminders', 'visibility']
+              and cals['live:microsoft:me@outlook.com']['features'] == [])
+        trip = ev['google-3']
+        check('an event carries its colour, Free and Private', (trip['color_id'], trip['busy'], trip['visibility']) == ('11', False, 'private')
+              and (ev['google-1']['color_id'], ev['google-1']['busy'], ev['google-1']['visibility']) == ('', True, 'default'))
+        g.calls.clear()
+        status, _ = req('/api/live/create', {'account': G['account'], 'title': 'Call', 'start': '2026-12-02T10:00', 'end': '2026-12-02T11:00',
+                                             'time_zone': 'Asia/Bangkok', 'color': '5', 'busy': False, 'visibility': 'public',
+                                             'reminders': [30, 1440], 'add_meet': True})
+        status2, _ = req('/api/live/update', {**G, 'id': 'google-1', 'reminders': []})
+        status3, _ = req('/api/live/update', {**G, 'id': 'google-1', 'color': '', 'reminders': 'default'})
+        sent = [c[1] for c in g.calls if c[0] != 'calendar_list_events']
+        check('details reach the source on create and edit', (status, status2, status3) == (200, 200, 200)
+              and {k: sent[0].get(k) for k in ('color', 'busy', 'visibility', 'reminders', 'add_meet')}
+              == {'color': '5', 'busy': False, 'visibility': 'public', 'reminders': [30, 1440], 'add_meet': True}
+              and sent[1]['reminders'] == [] and 'color' not in sent[1] and (sent[2]['color'], sent[2]['reminders']) == ('', 'default'))
+        for bad_body, code in (({'color': '12'}, 'invalid_color'), ({'busy': 'no'}, 'invalid_busy'), ({'visibility': 'secret'}, 'invalid_visibility'),
+                               ({'reminders': [1, 2, 3, 4, 5, 6]}, 'invalid_reminders'), ({'reminders': [-1]}, 'invalid_reminders'),
+                               ({'add_meet': 'yes'}, 'invalid_add_meet')):
+            status, bad = req('/api/live/update', {**G, 'id': 'google-1', **bad_body})
+            check(f'refused: {bad_body}', status == 400 and bad['code'] == code)
     finally:
         proc.kill()
     print('full editing: all checks passed')

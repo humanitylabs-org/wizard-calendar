@@ -175,6 +175,39 @@ def _iso(value, all_day):
         return raw + 'Z'
 
 
+# Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'meet')
+COLORS = tuple(str(n) for n in range(1, 12))
+VISIBILITY = ('default', 'public', 'private')
+
+
+def _details(body):
+    out = {}
+    if 'color' in body:
+        if body['color'] not in COLORS + ('',):
+            raise LiveError(400, 'invalid_color', 'Pick one of the colours.')
+        out['color'] = body['color']
+    if 'busy' in body:
+        if not isinstance(body['busy'], bool):
+            raise LiveError(400, 'invalid_busy', 'Show as Busy or Free.')
+        out['busy'] = body['busy']
+    if 'visibility' in body:
+        if body['visibility'] not in VISIBILITY:
+            raise LiveError(400, 'invalid_visibility', 'Visibility is Default, Public or Private.')
+        out['visibility'] = body['visibility']
+    if 'reminders' in body:
+        r = body['reminders']
+        if r != 'default' and not (isinstance(r, list) and len(r) <= 5 and all(type(m) is int and 0 <= m <= 40320 for m in r)):
+            raise LiveError(400, 'invalid_reminders', 'Up to 5 reminders, each up to 4 weeks before.')
+        out['reminders'] = r
+    if 'add_meet' in body:
+        if not isinstance(body['add_meet'], bool):
+            raise LiveError(400, 'invalid_add_meet', 'Add Google Meet is yes or no.')
+        if body['add_meet']:
+            out['add_meet'] = True
+    return out
+
+
 def _reminders(value):
     if not isinstance(value, list):
         return None
@@ -209,6 +242,8 @@ class Live:
         features = mc.get('features') if isinstance(mc.get('features'), list) else []
         return {'id': source.id, 'name': NAMES[source.id], 'app': APPS[source.id], 'available': True, 'error': None, 'accounts': accounts,
                 'send_updates': 'send_updates' in features,
+                # Contract 1.9 (issue 111): which event details the source can write (colour, busy, visibility, ...).
+                'features': sorted({str(f) for f in features if f in DETAIL_FEATURES}),
                 'agent_access': {'level': access.get('level'), 'label': access.get('label')} if access else None}
 
     def status(self, caller=None):
@@ -259,6 +294,9 @@ class Live:
             'meet': meet if isinstance(meet, str) and meet.startswith('https://') else '', 'link': link,
             # The event's own reminders (contract 1.7, wizard-os#1198): minutes before the start; None = unknown.
             'reminders': _reminders(e.get('reminders')),
+            # Contract 1.9 (issue 111): the event's own colour ('' = its calendar's), Busy / Free and visibility.
+            'color_id': str(e.get('color')) if str(e.get('color') or '') in COLORS else '',
+            'busy': e.get('busy') is not False, 'visibility': e.get('visibility') if e.get('visibility') in VISIBILITY else 'default',
             'live': {'account': account['key'], 'calendar_id': str(e.get('calendar_id') or 'primary'), 'id': str(e['id']),
                      'is_organizer': bool(e.get('is_organizer')), 'my_response': str(e.get('my_response') or 'none'),
                      'invited': bool(people) and not e.get('is_organizer'), 'recurring': bool(e.get('recurring')),
@@ -295,8 +333,9 @@ class Live:
             except LiveError as error:
                 errors.append({'account': x['key'], 'email': x['email'], **error.as_dict()})
         choice = {r['id'] for r in status['sources'] if r.get('send_updates')}
+        feats = {r['id']: r.get('features') or [] for r in status['sources']}
         calendars = [{'id': x['key'], 'name': x['label'] or x['email'], 'email': x['email'], 'source': x['source'], 'live': True,
-                      'sendUpdates': x['source'] in choice} for x in accounts]
+                      'sendUpdates': x['source'] in choice, 'features': feats.get(x['source'], [])} for x in accounts]
         return {'calendars': calendars, 'events': events, 'errors': errors, 'status': status, 'from': start, 'to': end}
 
     def _grants_seen(self, caller):
@@ -344,6 +383,7 @@ class Live:
             if not isinstance(people, list) or len(people) > 50 or not all(isinstance(p, str) and EMAIL.match(p) for p in people):
                 raise LiveError(400, 'invalid_attendees', 'Guests must be email addresses.')
             out['attendees'] = people
+        out.update(_details(body))
         out.update(self._send(body))
         return out
 
