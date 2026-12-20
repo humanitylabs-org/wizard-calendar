@@ -110,8 +110,8 @@ def main():
         check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
 
         # Contract 1.9: event details read and written.
-        check('Google lists the details it can write, Outlook none', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'reminders', 'visibility']
-              and cals['live:microsoft:me@outlook.com']['features'] == [])
+        check('Google lists the details it can write, Outlook its own', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'reminders', 'visibility']
+              and cals['live:microsoft:me@outlook.com']['features'] == ['busy', 'meet', 'reminders', 'reminders_one', 'visibility'])
         trip = ev['google-3']
         check('an event carries its colour, Free and Private', (trip['color_id'], trip['busy'], trip['visibility']) == ('11', False, 'private')
               and (ev['google-1']['color_id'], ev['google-1']['busy'], ev['google-1']['visibility']) == ('', True, 'default'))

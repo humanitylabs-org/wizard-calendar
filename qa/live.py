@@ -80,7 +80,9 @@ class Fake:
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
                                  'calendar_access': {'level': fake.level, 'label': fake.level},
                                  # Contract 1.8 (issue 111): the Google fake can save without mailing guests; Outlook can't.
-                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates', 'color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone'] if sid == 'google' else []}})
+                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates', 'color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone'] if sid == 'google'
+                                                  # Outlook (wizard-microsoft 1.9): one reminder, no colour, no zones.
+                                                  else ['busy', 'visibility', 'reminders', 'reminders_one', 'meet']}})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))

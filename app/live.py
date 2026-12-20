@@ -176,7 +176,7 @@ def _iso(value, all_day):
 
 
 # Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
-DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone')
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone')
 COLORS = tuple(str(n) for n in range(1, 12))
 VISIBILITY = ('default', 'public', 'private')
 
