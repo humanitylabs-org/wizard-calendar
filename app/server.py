@@ -832,7 +832,52 @@ LOCAL_TOOLS = [
 LOCAL_TOOL_NAMES = {t['name'] for t in LOCAL_TOOLS}
 
 LIVE_WRITES = {'/api/live/create': 'create', '/api/live/update': 'update', '/api/live/delete': 'delete', '/api/live/respond': 'respond',
-               '/api/live/suggestions/approve': 'approve', '/api/live/suggestions/dismiss': 'dismiss'}
+               '/api/live/suggestions/approve': 'approve', '/api/live/suggestions/dismiss': 'dismiss', '/api/live/move': 'move'}
+
+
+def _backend(account):
+    """Where an account's events are kept: this Wizard's calendar (issue 58) or a Google / Microsoft source app."""
+    if account == local_cal.CAL_ID:
+        return LOCAL
+    if LIVE is None:
+        raise live.LiveError(403, 'origin_rejected', 'Open Calendar from your Wizard to change events.')
+    return LIVE
+
+
+def _write(account, action, body):
+    if account == local_cal.CAL_ID:
+        with LOCK:
+            return getattr(LOCAL, action)(body)
+    return getattr(_backend(account), action)(body)
+
+
+def move_event(body):
+    """Move an event to another calendar (issue 111 part 8, switch full-editing). Each account here holds one calendar,
+    so the event is added to the new one, then removed from the old one; when the removal fails, the new copy is taken
+    away again so the event is never shown twice. body: `from` = {account, calendar_id, id} of the event, `account` = the
+    calendar it moves to, plus the event's fields as for a new event (send_updates applies to both steps)."""
+    if not switch_on('full-editing'):
+        raise live.LiveError(404, 'switch_off', 'Moving events between calendars is off.')
+    src, to = body.get('from'), body.get('account')
+    if not isinstance(src, dict) or not isinstance(src.get('account'), str) or not isinstance(to, str) or src['account'] == to:
+        raise live.LiveError(400, 'invalid_move', 'Pick another calendar to move the event to.')
+    for account in (src['account'], to):  # both calendars are reachable before anything changes
+        _backend(account)
+    fields = {k: v for k, v in body.items() if k != 'from'}
+    if to == local_cal.CAL_ID:
+        fields = {k: v for k, v in fields.items() if k in ('account', 'title', 'start', 'end', 'time_zone', 'location', 'description', 'repeat')}
+    created = _write(to, 'create', fields)
+    send = {'send_updates': body['send_updates']} if body.get('send_updates') and src['account'] != local_cal.CAL_ID else {}
+    try:
+        _write(src['account'], 'delete', {'account': src['account'], 'calendar_id': src.get('calendar_id'), 'id': src.get('id'), **send})
+    except Exception:
+        if created.get('id'):
+            try:
+                _write(to, 'delete', {'account': to, 'id': created['id'], **({'send_updates': 'none'} if to != local_cal.CAL_ID else {})})
+            except Exception:  # noqa: BLE001 (the first error is the one to report)
+                pass
+        raise
+    return {'moved': True, 'id': created.get('id'), 'account': to}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1222,6 +1267,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise ValueError('body must be an object')
+            if LIVE_WRITES[path] == 'move':
+                return self.respond(move_event(body))
             if body.get('account') == local_cal.CAL_ID and LIVE_WRITES[path] in ('create', 'update', 'delete'):
                 # The calendar on this Wizard (issue 58): Calendar keeps these events itself.
                 with LOCK:

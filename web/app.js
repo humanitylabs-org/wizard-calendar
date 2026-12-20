@@ -924,8 +924,9 @@
         ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
         ${fullEdit() && (!e || !e.live?.local) ? DETAIL_FIELD : ''}
-        ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
-        <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. <span data-tz-note>Times are ${esc(TZ)}.</span></p>
+        ${!e || canMove(e) ? `<label class="field" data-cal-field>Calendar<select name="cal">${opts}</select></label>` : ''}
+        ${e && canMove(e) ? '<p class="note" data-move-note hidden>Saving moves the event to that calendar: it is added there and removed from this one. Guests get a new invitation.</p>' : ''}
+        <p class="note"><span data-saved-to>${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}.</span> <span data-tz-note>Times are ${esc(TZ)}.</span></p>
         <div class="live-acts"><div class="msg" data-c-msg role="status"></div><button class="btn primary" type="submit">${e ? 'Save' : 'Add event'}</button></div>
       </form>`;
     const f = $('[data-form]');
@@ -934,6 +935,8 @@
     const repF = f.querySelector('[data-repeat-field]');
     const syncRep = () => { if (repF && f.cal) repF.hidden = !(cals.find((c) => c.id === f.cal.value) || {}).local; };
     f.cal?.addEventListener('change', syncRep); syncRep();
+    const moveNote = f.querySelector('[data-move-note]');
+    if (moveNote) f.cal.addEventListener('change', () => { moveNote.hidden = f.cal.value === e.cal; f.querySelector('[data-saved-to]').hidden = !moveNote.hidden; });
     if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
     if (f.querySelector('[data-details]')) detailsForm(f, src, e);
     if (f.querySelector('[data-grepeat-field]')) grepeatForm(f, e);
@@ -944,7 +947,12 @@
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
     if (!e) setTimeout(() => f.title.focus(), 60);
   }
+  // Move to another calendar (issue 111 part 8, switch full-editing): any event Edit can change (not an invitation from
+  // someone else) that doesn't repeat. Each account here holds one calendar, so a move is to another account: Calendar
+  // adds the event there and removes it here (api/live/move, one request that undoes the add when the removal fails).
+  const canMove = (e) => fullEdit() && !!e?.live && !e.live.recurring && (e.live.is_organizer || !e.live.invited) && liveCals().length > 1;
   async function save(f, e) {
+    if (e && f.cal && f.cal.value !== e.cal) return moveSave(f, e);
     const title = f.title.value.trim();
     if (!title) return say('Give the event a title.');
     if (!f.day.value || !f.endDay.value) return say('Choose the dates.');
@@ -1012,6 +1020,43 @@
       else await livePost('api/live/create', { account: f.cal.value, ...body });
       sel = f.day.value; closeSheet(); toast(saved); await load(false);
     } catch (err) { btn.disabled = false; btn.textContent = e ? 'Save' : 'Add event'; if (sheetOpen) say(err.message); else toast(err.message); }
+  }
+  async function moveSave(f, e) {
+    const title = f.title.value.trim();
+    if (!title) return say('Give the event a title.');
+    if (!f.day.value || !f.endDay.value) return say('Choose the dates.');
+    const to = f.cal.value, toCal = liveCals().find((c) => c.id === to) || {};
+    const body = { title, location: f.location.value.trim(), description: f.description.value };
+    if (f.allDay.checked) { body.start = f.day.value; body.end = addDays(f.endDay.value < f.day.value ? f.day.value : f.endDay.value, 1); }
+    else {
+      const [sz, ez] = formZones(f);
+      body.start = `${f.day.value}T${f.start.value || '09:00'}`; body.end = `${f.endDay.value}T${f.end.value || '10:00'}`; body.time_zone = sz;
+      if (ez !== sz) body.end_time_zone = ez;
+      else if (body.end <= body.start) return say('The event ends before it starts.');
+    }
+    if (toCal.local && f.repeat) body.repeat = f.repeat.value === 'custom' ? 'none' : f.repeat.value;
+    // The new calendar gets the event's details as a new event would, where its app can keep them.
+    Object.assign(body, detailBody(f, null));
+    const feats = calFeatures(to);
+    if (f.rem && feats.includes('reminders') && f.rem.list !== null && !('reminders' in body)) body.reminders = feats.includes('reminders_one') ? f.rem.list.slice(0, 1) : f.rem.list;
+    if (e.meet && feats.includes('meet')) body.add_meet = true;
+    const rule = f.grep ? grepeatRule(f) : null;
+    if (rule === false) return;
+    if (rule && rule.length) body.recurrence = rule;
+    const guests = !toCal.local && f.guests ? (f.guest.value.trim() && !addGuest(f) ? null : f.guests.list) : [];
+    if (guests === null) return;
+    if (guests.length) body.attendees = guests;
+    const had = (e.people || []).some((p) => !p.self);
+    if ((guests.length || had) && (mailChoice(e.cal) || mailChoice(to))) {
+      if (!f.dataset.send) return askSend(f, 'Email the guests about the move?', () => save(f, e));
+      body.send_updates = f.dataset.send;
+    }
+    delete f.dataset.send;
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Moving…';
+    try {
+      await livePost('api/live/move', { from: target(e), account: to, ...body });
+      sel = f.day.value; closeSheet(); toast(`Moved to ${toCal.name || 'that calendar'}`); await load(false);
+    } catch (err) { btn.disabled = false; btn.textContent = 'Save'; if (sheetOpen) say(err.message); else toast(err.message); }
   }
   function connect(source, backToSettings) {
     if (!window.WizardConnect) return;

@@ -63,6 +63,9 @@ def main():
 
         status, off = req('/api/search?q=lunch')
         check('search is off while the switch is off', status == 404 and off['code'] == 'switch_off')
+        status, off = req('/api/live/move', {'from': {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary', 'id': 'google-9'},
+                                             'account': 'live:microsoft:me@outlook.com', 'title': 'x', 'start': '2026-06-30', 'end': '2026-07-01'})
+        check('moving is off while the switch is off', status == 404 and off['code'] == 'switch_off' and not [c for c in g.calls + m.calls if c[0] not in ('calendar_list_events', 'calendar_suggestions')])
         (Path(data) / 'switches.json').write_text(json.dumps({'full-editing': True}))
         status, sw = req('/api/switches', headers={**owner, 'X-Wizard-Switch': '1'})
         entry = next((s for s in sw.get('switches', []) if s['id'] == 'full-editing'), {})
@@ -183,6 +186,39 @@ def main():
         check('delete this and following, every repeat, or only this one', sent == [(200, 'following', 'none'), (200, 'series', 'none'), (200, None, 'none')])
         status, bad = req('/api/live/delete', {**G, 'id': 'google-1', 'scope': 'later'})
         check('an unknown delete scope is refused', status == 400 and bad['code'] == 'invalid_scope')
+
+        # Part 8: move an event to another calendar (another account): added there, then removed here.
+        WRITES = ('calendar_create_event', 'calendar_update_event', 'calendar_delete_event')
+        g.calls.clear(); m.calls.clear()
+        dentist = {'title': 'Dentist', 'start': '2026-06-30T10:00', 'end': '2026-06-30T11:00', 'time_zone': 'Asia/Bangkok',
+                   'location': 'Sukhumvit 24', 'description': 'Bring the x-ray'}
+        status, value = req('/api/live/move', {'from': {**G, 'id': 'google-9'}, 'account': 'live:microsoft:me@outlook.com', **dentist,
+                                               'attendees': ['bob@example.com'], 'busy': False, 'send_updates': 'none'})
+        made, gone = [c for c in m.calls if c[0] in WRITES], [c for c in g.calls if c[0] in WRITES]
+        check('Google -> Outlook: created on Outlook with the fields, then deleted on Google', status == 200 and value['moved'] is True
+              and [c[0] for c in made] == ['calendar_create_event'] and made[0][1]['title'] == 'Dentist' and made[0][1]['attendees'] == ['bob@example.com']
+              and made[0][1]['busy'] is False and made[0][1]['location'] == 'Sukhumvit 24'
+              and [(c[0], c[1]['id'], c[1].get('send_updates')) for c in gone] == [('calendar_delete_event', 'google-9', 'none')])
+        g.calls.clear()
+        status, value = req('/api/live/move', {'from': {**G, 'id': 'google-9'}, 'account': 'local', **dentist, 'attendees': ['bob@example.com']})
+        status2, view = req('/api/events?from=2026-06-29&to=2026-07-02&wait=1')
+        here = [e for e in view['events'] if e['cal'] == 'local' and e['title'] == 'Dentist']
+        check('Google -> this Wizard: kept here, removed on Google', status == 200 and len(here) == 1 and here[0]['location'] == 'Sukhumvit 24'
+              and [(c[0], c[1]['id']) for c in g.calls if c[0] in WRITES] == [('calendar_delete_event', 'google-9')])
+        g.calls.clear()
+        status, value = req('/api/live/move', {'from': {'account': 'local', 'id': here[0]['live']['id']}, 'account': G['account'], **dentist})
+        status2, view = req('/api/events?from=2026-06-29&to=2026-07-02&wait=1')
+        check('this Wizard -> Google: created on Google, gone from here', status == 200
+              and [c[0] for c in g.calls if c[0] in WRITES] == ['calendar_create_event']
+              and not [e for e in view['events'] if e['cal'] == 'local' and e['title'] == 'Dentist'])
+        g.calls.clear(); m.calls.clear()
+        status, bad = req('/api/live/move', {'from': {**G, 'id': 'missing'}, 'account': 'live:microsoft:me@outlook.com', **dentist})
+        made = [c for c in m.calls if c[0] in WRITES]
+        check('a failed removal takes the new copy away again', status == 404 and bad['code'] == 'not_found'
+              and [(c[0], c[1].get('id')) for c in made] == [('calendar_create_event', None), ('calendar_delete_event', 'new-1')])
+        for bad_body in ({'account': G['account']}, {'account': 'live:microsoft:me@outlook.com', 'from': 'x'}):
+            status, bad = req('/api/live/move', {'from': {**G, 'id': 'google-9'}, **dentist, **bad_body})
+            check(f'refused: {bad_body}', status == 400 and bad['code'] == 'invalid_move')
     finally:
         proc.kill()
     print('full editing: all checks passed')
