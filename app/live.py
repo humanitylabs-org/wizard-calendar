@@ -208,6 +208,15 @@ def _details(body):
     return out
 
 
+def _known_zone(name):
+    from zoneinfo import ZoneInfo
+    try:
+        ZoneInfo(name)
+        return True
+    except (ValueError, KeyError, OSError):
+        return False
+
+
 def _ends_first(start, end, zone, end_zone):
     """Whether an event ends before it starts. An end in another zone (issue 111: a flight from Bangkok to Tokyo) is
     compared as a moment, not as wall-clock text."""
@@ -388,7 +397,7 @@ class Live:
         zones = {}
         for name in ('time_zone', 'end_time_zone'):
             if name in body and body[name]:
-                if not isinstance(body[name], str) or not re.match(r'^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$', body[name]):
+                if not isinstance(body[name], str) or not re.match(r'^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$', body[name]) or not _known_zone(body[name]):
                     raise LiveError(400, 'invalid_time_zone', 'Unknown time zone.')
                 zones[name] = body[name]
         if 'start' in out and 'end' in out and _ends_first(out['start'], out['end'], zones.get('time_zone'), zones.get('end_time_zone')):

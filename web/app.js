@@ -673,6 +673,16 @@
     const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
     return { day: `${p.year}-${p.month}-${p.day}`, mins: (+p.hour % 24) * 60 + +p.minute };
   }
+  // The moment a wall time in a zone stands for (two passes cover a zone's offset change on that day).
+  function instantOf(day, time, zone) {
+    const [y, mo, d] = day.split('-').map(Number), [h, mi] = time.split(':').map(Number), want = Date.UTC(y, mo - 1, d, h, mi);
+    let t = want;
+    for (let i = 0; i < 2; i++) {
+      const w = wallIn(new Date(t).toISOString(), zone);
+      t += want - Date.UTC(+w.day.slice(0, 4), +w.day.slice(5, 7) - 1, +w.day.slice(8, 10), Math.floor(w.mins / 60), w.mins % 60);
+    }
+    return new Date(t).toISOString();
+  }
   const zoneOpts = (sel) => [...new Set([sel, TZ, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
   const calFeatures = (calId) => (fullEdit() && ((doc?.calendars || []).find((c) => c.id === calId) || {}).features) || [];
   function detailRows(e) {
@@ -727,23 +737,34 @@
     // The zone pickers sit right under Starts / Ends, the times they belong to.
     const zf = f.querySelector('[data-zone-field]'), endsRow = f.endDay.closest('.two'), tzNote = f.querySelector('[data-tz-note]');
     endsRow.after(zf);
-    if (src && !src.allDay && (sz !== TZ || ez !== TZ)) {
-      const a = wallIn(src.start, sz), b = wallIn(src.end, ez);
-      f.day.value = a.day; f.start.value = hhmm(a.mins); f.endDay.value = b.day; f.end.value = hhmm(b.mins);
-    }
+    // openForm wrote the times in the box's zone. Whenever the pickers show or hide, the same moments are rewritten in
+    // the zones the form now uses; picking another zone keeps the typed times (they are then in that zone).
+    f.curZones = [TZ, TZ];
+    const rezone = () => {
+      const want = zf.hidden ? [TZ, TZ] : [f.zone.value || TZ, f.endZone.value || TZ];
+      if (want[0] === f.curZones[0] && want[1] === f.curZones[1]) return;
+      if (!f.allDay.checked && f.day.value && f.endDay.value && f.start.value && f.end.value) {
+        const a = wallIn(instantOf(f.day.value, f.start.value, f.curZones[0]), want[0]), b = wallIn(instantOf(f.endDay.value, f.end.value, f.curZones[1]), want[1]);
+        f.day.value = a.day; f.start.value = hhmm(a.mins); f.endDay.value = b.day; f.end.value = hhmm(b.mins);
+      }
+      f.curZones = want;
+    };
+    f.zone.addEventListener('change', () => { f.curZones = [f.zone.value, f.curZones[1]]; });
+    f.endZone.addEventListener('change', () => { f.curZones = [f.curZones[0], f.endZone.value]; });
     const has = !!(e && e.meet);
     f.querySelector('[data-meet-has]').hidden = !has; f.meet.closest('label').hidden = has;
     const sync = () => {
       const feats = calFeatures(f.cal ? f.cal.value : e?.cal);
       zf.hidden = !feats.includes('end_time_zone') || f.allDay.checked;
       if (tzNote) tzNote.hidden = !zf.hidden;
+      rezone();
       for (const [sel, feat] of [['[data-meet-field]', 'meet'], ['[data-rem-field]', 'reminders'], ['[data-colour-field]', 'color'], ['[data-busy-field]', 'busy'], ['[data-vis-field]', 'visibility']]) f.querySelector(sel).hidden = !feats.includes(feat);
       f.querySelector('[data-details]').hidden = !feats.length;
     };
     f.cal?.addEventListener('change', sync); f.allDay.addEventListener('change', sync); sync();
   }
   // The start and end zones the form's times are in, when the zone control is showing.
-  const formZones = (f) => (f.zone && !f.querySelector('[data-zone-field]').hidden ? [f.zone.value || TZ, f.endZone.value || TZ] : [TZ, TZ]);
+  const formZones = (f) => (f.curZones ? [...f.curZones] : [TZ, TZ]);
   // Only what the owner changed (an edit) or set away from the usual (a new event) is sent.
   function detailBody(f, e) {
     if (!f.rem) return {};
@@ -1669,9 +1690,11 @@
     const same = t.allDay ? t.n === 0 : wallMins(wallOf(d.e.start), t.s) === 0 && wallMins(wallOf(d.e.end), t.e) === 0;
     if (same) return renderTime();
     if (d.ghost) d.ghost.classList.add('saving');
-    const next = t.allDay ? { start: t.start, end: t.end } : { start: wallStr(t.s), end: wallStr(t.e), time_zone: TZ };
+    // An end kept in its own zone (issue 111, a flight) would read the new wall time in that zone: say it is the box's.
+    const endZ = !d.e.allDay && d.e.live?.end_time_zone && d.e.live.end_time_zone !== TZ && calFeatures(d.e.cal).includes('end_time_zone') ? { end_time_zone: TZ } : {};
+    const next = t.allDay ? { start: t.start, end: t.end } : { start: wallStr(t.s), end: wallStr(t.e), time_zone: TZ, ...endZ };
     const prev = d.e.allDay ? { start: d.e.start.slice(0, 10), end: d.e.end.slice(0, 10) }
-      : { start: wallStr(wallOf(d.e.start)), end: wallStr(wallOf(d.e.end)), time_zone: TZ };
+      : { start: wallStr(wallOf(d.e.start)), end: wallStr(wallOf(d.e.end)), time_zone: TZ, ...endZ };
     // Every repeat moves by the same minutes (issue 33): only a timed event that stays on its own day, because the
     // repeat rule (e.g. every Monday) is not rewritten.
     const shift = t.allDay ? (d.e.live.local ? { start: t.n * 1440, end: t.n * 1440, sameDay: true } : null)

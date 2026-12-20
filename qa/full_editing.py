@@ -145,6 +145,8 @@ def main():
         check('10:00 Tokyo to 09:30 Bangkok is 90 minutes: allowed', status == 200)
         status, bad = req('/api/live/create', {**base, 'end': '2026-12-03T17:30', 'end_time_zone': 'Mars/Olympus'})
         check('an unknown end zone is refused', status == 400 and bad['code'] == 'invalid_time_zone')
+        status, bad = req('/api/live/create', {**base, 'time_zone': 'Mars/Olympus', 'end': '2026-12-03T11:00'})
+        check('an unknown start zone alone is refused too', status == 400 and bad['code'] == 'invalid_time_zone')
     finally:
         proc.kill()
     print('full editing: all checks passed')

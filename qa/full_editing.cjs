@@ -196,7 +196,21 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       await page.locator('[data-form] [type=submit]').click(); await closed(page);
       const fl = sent.at(-1)[1];
       assert.deepEqual([fl.start, fl.end, fl.time_zone, fl.end_time_zone], ['2026-11-12T10:00', '2026-11-12T18:00', 'Asia/Bangkok', 'Asia/Tokyo']);
-      checks.push(`${name}: a Bangkok to Tokyo flight shows both zones, its times in each, and saves both`);
+      // Duplicate the flight onto Outlook (no zone pickers there): the same moments, shown and sent in the box's zone.
+      await openAt(page, `event=${encodeURIComponent(G(4))}&day=2026-11-12`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-dup]'); await page.locator('[data-dup]').click();
+      await page.waitForSelector('[data-details]');
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30']);
+      await page.selectOption('[data-form] [name=cal]', 'live:microsoft:me@outlook.com');
+      assert.equal(await page.locator('[data-zone-field]').isVisible(), false);
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '15:30'], '17:30 Tokyo is 15:30 Bangkok');
+      await page.selectOption('[data-form] [name=cal]', 'live:google:me@gmail.com');
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30'], 'back on Google: Tokyo again');
+      await page.selectOption('[data-form] [name=cal]', 'live:microsoft:me@outlook.com');
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      const dupMs = sent.at(-1)[1];
+      assert.deepEqual([dupMs.start, dupMs.end, dupMs.time_zone, 'end_time_zone' in dupMs], ['2026-11-12T10:00', '2026-11-12T15:30', 'Asia/Bangkok', false]);
+      checks.push(`${name}: a Bangkok to Tokyo flight shows both zones, its times in each, and saves both; duplicated onto Outlook it keeps the same moments in the box's zone`);
       checks.push(`${name}: event colour / Free / Private on the sheet; Edit sets Meet, reminders (30 min + 1 day, or none), colour, Free and Private and sends only what changed; none on Outlook`);
 
       // Search: a guest's name finds the event; tapping the hit opens it.
