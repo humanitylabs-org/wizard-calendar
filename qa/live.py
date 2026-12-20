@@ -72,7 +72,9 @@ class Fake:
                 time.sleep(fake.delay)
                 assert not self.headers.get('Origin') and not self.headers.get('Cookie')
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
-                                 'calendar_access': {'level': fake.level, 'label': fake.level}})
+                                 'calendar_access': {'level': fake.level, 'label': fake.level},
+                                 # Contract 1.8 (issue 111): the Google fake can save without mailing guests; Outlook can't.
+                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates'] if sid == 'google' else []}})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))

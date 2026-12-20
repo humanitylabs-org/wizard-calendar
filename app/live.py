@@ -204,7 +204,11 @@ class Live:
                              'label': str(item.get('label') or '')[:80], 'status': str(item.get('status') or 'active'),
                              'calendar': 'calendar' in services, 'via': str(item.get('via') or '')})
         access = value.get('calendar_access') if isinstance(value.get('calendar_access'), dict) else None
+        # Contract 1.8 (issue 111): a source that can save a change without mailing the guests lists send_updates.
+        mc = value.get('mail_calendar') if isinstance(value.get('mail_calendar'), dict) else {}
+        features = mc.get('features') if isinstance(mc.get('features'), list) else []
         return {'id': source.id, 'name': NAMES[source.id], 'app': APPS[source.id], 'available': True, 'error': None, 'accounts': accounts,
+                'send_updates': 'send_updates' in features,
                 'agent_access': {'level': access.get('level'), 'label': access.get('label')} if access else None}
 
     def status(self, caller=None):
@@ -290,7 +294,9 @@ class Live:
                 events += jobs[x['key']].result()
             except LiveError as error:
                 errors.append({'account': x['key'], 'email': x['email'], **error.as_dict()})
-        calendars = [{'id': x['key'], 'name': x['label'] or x['email'], 'email': x['email'], 'source': x['source'], 'live': True} for x in accounts]
+        choice = {r['id'] for r in status['sources'] if r.get('send_updates')}
+        calendars = [{'id': x['key'], 'name': x['label'] or x['email'], 'email': x['email'], 'source': x['source'], 'live': True,
+                      'sendUpdates': x['source'] in choice} for x in accounts]
         return {'calendars': calendars, 'events': events, 'errors': errors, 'status': status, 'from': start, 'to': end}
 
     def _grants_seen(self, caller):
@@ -338,7 +344,17 @@ class Live:
             if not isinstance(people, list) or len(people) > 50 or not all(isinstance(p, str) and EMAIL.match(p) for p in people):
                 raise LiveError(400, 'invalid_attendees', 'Guests must be email addresses.')
             out['attendees'] = people
+        out.update(self._send(body))
         return out
+
+    @staticmethod
+    def _send(body):
+        """The owner's Send / Don't send (contract 1.8, issue 111): all (guests get mail) or none; absent = the source's default."""
+        if body.get('send_updates') in (None, ''):
+            return {}
+        if body['send_updates'] not in ('all', 'none'):
+            raise LiveError(400, 'invalid_send_updates', 'Choose Send or Don\u2019t send.')
+        return {'send_updates': body['send_updates']}
 
     def _ids(self, body):
         cal, eid = body.get('calendar_id') or 'primary', body.get('id')
@@ -357,7 +373,7 @@ class Live:
         if body.get('scope') == 'series':
             return self.update_series(sid, email, body)
         fields = self._fields(body, True)
-        if not fields:
+        if not {k: v for k, v in fields.items() if k != 'send_updates'}:
             raise LiveError(400, 'nothing_to_change', 'Nothing to change.')
         self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), **fields}, OWNER)
         self.changed()
@@ -375,13 +391,13 @@ class Live:
                 shifts[name] = value
         if not shifts:
             raise LiveError(400, 'nothing_to_change', 'Nothing to change.')
-        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), 'scope': 'series', **shifts}, OWNER)
+        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), 'scope': 'series', **shifts, **self._send(body)}, OWNER)
         self.changed()
         return {'updated': True, 'scope': 'series'}
 
     def delete(self, body):
         sid, email = self._target(body)
-        self.sources[sid].call('POST', '/v1/calendar_delete_event', {'account': email, **self._ids(body)}, OWNER)
+        self.sources[sid].call('POST', '/v1/calendar_delete_event', {'account': email, **self._ids(body), **self._send(body)}, OWNER)
         self.changed()
         return {'deleted': True}
 

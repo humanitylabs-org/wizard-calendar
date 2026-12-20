@@ -1,7 +1,9 @@
 /* Edit like Google Calendar (issue 111, switch full-editing), the page half, at phone size and on a wide and a narrow
  * desktop window:
  * - Off: no Search button, no Duplicate, no Guests field, and dragging across empty time does nothing new.
- * - On: the sheet lists each guest with their answer; Duplicate opens a filled New event form (no guests invited);
+ * - On: the sheet lists each guest with their answer; Guests on the form (add, remove); saving or deleting an event
+ *   with guests on Google asks Send / Don't send and passes send_updates (Outlook: a note, no question); Duplicate
+ *   opens a filled New event form;
  *   Search finds events by title, place, notes or guest and a hit opens the event; a mouse drag, or a held finger
  *   dragged, across empty time opens New event set to that span.
  * Run against two qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core): one with SWITCHES_ON=full-editing, one without:
@@ -22,7 +24,10 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
     return c;
   };
   const ready = (page) => page.waitForFunction(() => /visible events/.test(document.querySelector('[data-status]')?.textContent || ''));
-  const posts = (page) => { const out = []; page.on('request', (r) => { if (r.method() === 'POST' && /api\/live\/(create|update)$/.test(r.url())) out.push([r.url().split('/').pop(), r.postDataJSON()]); }); return out; };
+  const posts = (page) => { const out = []; page.on('request', (r) => { if (r.method() === 'POST' && /api\/live\/(create|update|delete)$/.test(r.url())) out.push([r.url().split('/').pop(), r.postDataJSON()]); }); return out; };
+  const M = (n) => `live:microsoft:me@outlook.com|primary|microsoft-${n}`;
+  const closed = (page) => page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
+  const answer = async (page, which) => { await page.waitForSelector('[data-send-ask]'); await page.locator(`[data-send-ask] [data-send="${which}"]`).click(); };
   // The y of a wall time in the open Day / Week column.
   const yOf = (page, day, mins) => page.evaluate(([d, m]) => {
     const col = document.querySelector(`[data-tin] .col[data-col="${d}"]`); col.scrollIntoView({block: 'nearest'});
@@ -70,19 +75,67 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       assert.equal(await page.inputValue('[data-form] [name=title]'), 'Standup');
       assert.equal(await page.inputValue('[data-form] [name=day]'), '2026-11-02');
       assert.equal(await page.inputValue('[data-form] [name=start]'), '09:00');
+      assert.deepEqual(await page.locator('.wc-gchip span').allInnerTexts(), ['bob@example.com', 'cara@example.com', 'dev@example.com', 'eve@example.com']);
       await page.locator('[data-form] [type=submit]').click();
-      await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
+      assert.match(await page.locator('[data-send-ask] .note').textContent(), /Email invitations to the guests\?/);
+      if (shots && name === 'phone') await page.screenshot({path: path.join(shots, 'send-ask.png')});
+      await answer(page, 'all'); await closed(page);
       const [kind, body] = sent.at(-1);
       assert.equal(kind, 'create');
       assert.equal(body.title, 'Standup'); assert.equal(body.start, '2026-11-02T09:00'); assert.equal(body.end, '2026-11-02T09:15');
-      assert.equal('attendees' in body, false, 'a copy invites nobody (no mail to the guests)');
-      checks.push(`${name}: Duplicate opens a filled New event form and adds the copy, inviting nobody`);
+      assert.deepEqual(body.attendees, ['bob@example.com', 'cara@example.com', 'dev@example.com', 'eve@example.com']);
+      assert.equal(body.send_updates, 'all');
+      checks.push(`${name}: Duplicate opens a filled New event form (guests too); Add event asks Send / Don't send and sends the choice`);
 
-      // Guests are not editable here yet: adding them waits for the Send / Don't send choice in the source apps.
+      // Edit: remove Cara, add Zed (Enter adds); Save asks, Don't send saves without mail, the owner's own row kept.
       await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
-      assert.equal(await page.locator('[data-guests-field]').count(), 0, 'no Guests field until Send / Don’t send exists');
-      await page.locator('[data-close]').click();
+      await page.waitForSelector('[data-guests-field]');
+      assert.equal(await page.locator('[data-guest-mail]').isVisible(), false, 'Google can skip the mail: no warning');
+      await page.locator('[data-guest-remove="cara@example.com"]').click();
+      await page.fill('[data-form] [name=guest]', 'zed@example.com'); await page.press('[data-form] [name=guest]', 'Enter');
+      assert.deepEqual(await page.locator('.wc-gchip span').allInnerTexts(), ['bob@example.com', 'dev@example.com', 'eve@example.com', 'zed@example.com']);
+      if (shots && name === 'phone') await page.screenshot({path: path.join(shots, 'guests-form.png')});
+      await page.fill('[data-form] [name=guest]', 'not-an-email'); await page.locator('[data-guest-add]').click();
+      assert.match(await page.locator('[data-c-msg]').last().textContent(), /isn’t an email address/);
+      await page.fill('[data-form] [name=guest]', '');
+      const before = sent.length;
+      await page.locator('[data-form] [type=submit]').click();
+      assert.match(await page.locator('[data-send-ask] .note').textContent(), /Email the guests about this change\?/);
+      assert.equal(sent.length, before, 'nothing is saved before the answer');
+      await answer(page, 'none'); await closed(page);
+      assert.equal(sent.at(-1)[0], 'update');
+      assert.deepEqual(sent.at(-1)[1].attendees, ['me@gmail.com', 'bob@example.com', 'dev@example.com', 'eve@example.com', 'zed@example.com']);
+      assert.equal(sent.at(-1)[1].send_updates, 'none');
+      // Back keeps the form as typed; an edit that leaves the guests alone still asks, and sends no guest list.
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.fill('[data-form] [name=title]', 'Standup 2'); await page.locator('[data-form] [type=submit]').click();
+      await page.waitForSelector('[data-send-ask]'); await page.locator('[data-send-back]').click();
+      assert.equal(await page.inputValue('[data-form] [name=title]'), 'Standup 2');
+      assert.equal(await page.locator('[data-send-ask]').count(), 0);
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'all'); await closed(page);
+      assert.equal(sent.at(-1)[1].title, 'Standup 2'); assert.equal('attendees' in sent.at(-1)[1], false); assert.equal(sent.at(-1)[1].send_updates, 'all');
+      checks.push(`${name}: Edit adds and removes guests; Save asks Send / Don't send (Back keeps the form) and sends the answer`);
+
+      // Delete an event with guests: asks whether to email the cancellation.
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-del]');
+      await page.locator('[data-del]').click(); await page.locator('[data-del]').click();
+      assert.match(await page.locator('[data-send-ask] .note').textContent(), /cancelled/);
+      await answer(page, 'none'); await closed(page);
+      assert.deepEqual(sent.at(-1), ['delete', {account: 'live:google:me@gmail.com', calendar_id: 'primary', id: 'google-1', send_updates: 'none'}]);
+      checks.push(`${name}: Delete of an event with guests asks, Don't send cancels without mail`);
+
+      // Microsoft (Outlook always emails guests): the form says so and does not ask.
+      await openAt(page, `event=${encodeURIComponent(M(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-guests-field]');
+      assert.ok(await page.locator('[data-guest-mail]').isVisible(), 'Outlook: guests always get mail, said under Guests');
+      await page.fill('[data-form] [name=title]', 'Standup MS'); await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      assert.equal(sent.at(-1)[1].title, 'Standup MS'); assert.equal('send_updates' in sent.at(-1)[1], false);
+      checks.push(`${name}: a Microsoft event says guests always get mail and saves without asking`);
+
       // Search: a guest's name finds the event; tapping the hit opens it.
       await page.locator('[data-search]').click();
       await page.fill('[data-search-q]', 'cara');
