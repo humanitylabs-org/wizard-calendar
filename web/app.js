@@ -666,6 +666,14 @@
     const [n, u] = m % 10080 === 0 ? [m / 10080, 'week'] : m % 1440 === 0 ? [m / 1440, 'day'] : m % 60 === 0 ? [m / 60, 'hour'] : [m, 'minute'];
     return `${n} ${u}${n === 1 ? '' : 's'} before`;
   }
+  // Time zones (part 12): an event may start and end in zones other than the box's (a flight Bangkok to Tokyo).
+  const zoneName = (z) => z.replace(/_/g, ' ');
+  const ZONES = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
+  function wallIn(iso, zone) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+    return { day: `${p.year}-${p.month}-${p.day}`, mins: (+p.hour % 24) * 60 + +p.minute };
+  }
+  const zoneOpts = (sel) => [...new Set([sel, TZ, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
   const calFeatures = (calId) => (fullEdit() && ((doc?.calendars || []).find((c) => c.id === calId) || {}).features) || [];
   function detailRows(e) {
     if (!fullEdit() || !e.live || e.live.local) return '';
@@ -673,6 +681,8 @@
     if (f.includes('reminders') && Array.isArray(e.reminders)) out.push(['Reminders', e.reminders.length ? e.reminders.map(remText).join(', ') : 'None', 'data-ev-reminders']);
     if (f.includes('color') && e.color_id) out.push(['Colour', (GCOLOURS.find((c) => c[0] === e.color_id) || [])[1], 'data-ev-colour']);
     if (f.includes('busy') && e.busy === false) out.push(['Show as', 'Free', 'data-ev-busy']);
+    const sz = e.live.time_zone, ez = e.live.end_time_zone || sz;
+    if (f.includes('end_time_zone') && !e.allDay && sz && (sz !== TZ || ez !== sz)) out.push(['Time zone', ez !== sz ? `${zoneName(sz)} → ${zoneName(ez)}` : zoneName(sz), 'data-ev-zone']);
     if (f.includes('visibility') && e.visibility && e.visibility !== 'default') out.push(['Visibility', e.visibility === 'private' ? 'Private' : 'Public', 'data-ev-visibility']);
     return out.map(([k, v, a]) => `<div class="row" ${a}><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('');
   }
@@ -681,7 +691,8 @@
         <div class="field" data-rem-field>Reminders<ul class="wc-glist" data-rem-list></ul><p class="note" data-rem-none></p>
           <select name="remAdd" aria-label="Add a reminder"><option value="">Add a reminder…</option>${REM_PRESETS.map((m) => `<option value="${m}">${remText(m)}</option>`).join('')}<option value="off">No reminders</option><option value="default">Calendar’s usual reminders</option></select></div>
         <div class="field" data-colour-field>Colour<div class="wc-swatches" role="radiogroup" aria-label="Colour">${[['', 'Calendar colour', '']].concat(GCOLOURS).map(([id, name, v]) => `<label class="wc-sw" title="${name}"><input type="radio" name="colour" value="${id}" aria-label="${name}"><i${v ? ` style="background:${v}"` : ' class="cal"'}></i></label>`).join('')}</div></div>
-        <div class="two"><label class="field" data-busy-field>Show as<select name="busy"><option value="1">Busy</option><option value="0">Free</option></select></label>
+        <div class="two wc-even" data-zone-field><label class="field">Starts in<select name="zone"></select></label><label class="field">Ends in<select name="endZone"></select></label></div>
+        <div class="two wc-even"><label class="field" data-busy-field>Show as<select name="busy"><option value="1">Busy</option><option value="0">Free</option></select></label>
           <label class="field" data-vis-field>Visibility<select name="visibility"><option value="default">Default</option><option value="public">Public</option><option value="private">Private</option></select></label></div>
       </div>`;
   function detailsForm(f, src, e) {
@@ -710,15 +721,29 @@
     for (const r of f.querySelectorAll('[name=colour]')) r.checked = r.value === colour;
     f.busy.value = src?.busy === false ? '0' : '1';
     f.visibility.value = src?.visibility || 'default';
+    // Zones: an event's own, else the box's. The form's times are wall times in these zones.
+    const sz = (!src?.allDay && src?.live?.time_zone) || TZ, ez = (!src?.allDay && (src?.live?.end_time_zone || src?.live?.time_zone)) || TZ;
+    f.zone.innerHTML = zoneOpts(sz); f.endZone.innerHTML = zoneOpts(ez);
+    // The zone pickers sit right under Starts / Ends, the times they belong to.
+    const zf = f.querySelector('[data-zone-field]'), endsRow = f.endDay.closest('.two'), tzNote = f.querySelector('[data-tz-note]');
+    endsRow.after(zf);
+    if (src && !src.allDay && (sz !== TZ || ez !== TZ)) {
+      const a = wallIn(src.start, sz), b = wallIn(src.end, ez);
+      f.day.value = a.day; f.start.value = hhmm(a.mins); f.endDay.value = b.day; f.end.value = hhmm(b.mins);
+    }
     const has = !!(e && e.meet);
     f.querySelector('[data-meet-has]').hidden = !has; f.meet.closest('label').hidden = has;
     const sync = () => {
       const feats = calFeatures(f.cal ? f.cal.value : e?.cal);
+      zf.hidden = !feats.includes('end_time_zone') || f.allDay.checked;
+      if (tzNote) tzNote.hidden = !zf.hidden;
       for (const [sel, feat] of [['[data-meet-field]', 'meet'], ['[data-rem-field]', 'reminders'], ['[data-colour-field]', 'color'], ['[data-busy-field]', 'busy'], ['[data-vis-field]', 'visibility']]) f.querySelector(sel).hidden = !feats.includes(feat);
       f.querySelector('[data-details]').hidden = !feats.length;
     };
-    f.cal?.addEventListener('change', sync); sync();
+    f.cal?.addEventListener('change', sync); f.allDay.addEventListener('change', sync); sync();
   }
+  // The start and end zones the form's times are in, when the zone control is showing.
+  const formZones = (f) => (f.zone && !f.querySelector('[data-zone-field]').hidden ? [f.zone.value || TZ, f.endZone.value || TZ] : [TZ, TZ]);
   // Only what the owner changed (an edit) or set away from the usual (a new event) is sent.
   function detailBody(f, e) {
     if (!f.rem) return {};
@@ -796,7 +821,7 @@
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
         ${fullEdit() && (!e || !e.live?.local) ? DETAIL_FIELD : ''}
         ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
-        <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. Times are ${esc(TZ)}.</p>
+        <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. <span data-tz-note>Times are ${esc(TZ)}.</span></p>
         <div class="live-acts"><div class="msg" data-c-msg role="status"></div><button class="btn primary" type="submit">${e ? 'Save' : 'Add event'}</button></div>
       </form>`;
     const f = $('[data-form]');
@@ -821,8 +846,10 @@
     const body = { title, location: f.location.value.trim(), description: f.description.value };
     if (all) { body.start = f.day.value; body.end = addDays(f.endDay.value < f.day.value ? f.day.value : f.endDay.value, 1); }
     else {
-      body.start = `${f.day.value}T${f.start.value || '09:00'}`; body.end = `${f.endDay.value}T${f.end.value || '10:00'}`; body.time_zone = TZ;
-      if (body.end <= body.start) return say('The event ends before it starts.');
+      const [sz, ez] = formZones(f);
+      body.start = `${f.day.value}T${f.start.value || '09:00'}`; body.end = `${f.endDay.value}T${f.end.value || '10:00'}`; body.time_zone = sz;
+      if (ez !== sz) body.end_time_zone = ez;
+      else if (body.end <= body.start) return say('The event ends before it starts.');
     }
     const local = e ? !!e.live?.local : !!(liveCals().find((c) => c.id === f.cal.value) || {}).local;
     if (local && f.repeat) {

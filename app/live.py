@@ -176,7 +176,7 @@ def _iso(value, all_day):
 
 
 # Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
-DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'meet')
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone')
 COLORS = tuple(str(n) for n in range(1, 12))
 VISIBILITY = ('default', 'public', 'private')
 
@@ -206,6 +206,22 @@ def _details(body):
         if body['add_meet']:
             out['add_meet'] = True
     return out
+
+
+def _ends_first(start, end, zone, end_zone):
+    """Whether an event ends before it starts. An end in another zone (issue 111: a flight from Bangkok to Tokyo) is
+    compared as a moment, not as wall-clock text."""
+    if end_zone and end_zone != zone and not DATE.match(start) and 'T' in end and 'T' in start:
+        from zoneinfo import ZoneInfo
+        try:
+            a = dt.datetime.fromisoformat(start)
+            b = dt.datetime.fromisoformat(end)
+            a = a if a.tzinfo else a.replace(tzinfo=ZoneInfo(zone or 'UTC'))
+            b = b if b.tzinfo else b.replace(tzinfo=ZoneInfo(end_zone))
+        except (ValueError, KeyError, OSError):
+            raise LiveError(400, 'invalid_time_zone', 'Unknown time zone.') from None
+        return b < a
+    return end < start
 
 
 def _reminders(value):
@@ -301,6 +317,8 @@ class Live:
                      'is_organizer': bool(e.get('is_organizer')), 'my_response': str(e.get('my_response') or 'none'),
                      'invited': bool(people) and not e.get('is_organizer'), 'recurring': bool(e.get('recurring')),
                      'time_zone': str((e.get('start') or {}).get('time_zone') or ''),
+                     # The end's own zone when the source names one (contract 1.9, issue 111: a flight that lands elsewhere).
+                     'end_time_zone': str((e.get('end') or {}).get('time_zone') or ''),
                      # The series this repeat belongs to (contract 1.5, issue 33); empty from sources before 1.5.
                      'series_id': str(e.get('series_id') or '')[:1024] if isinstance(e.get('series_id'), str) else '',
                      # The source app marks an event an agent added or last changed (issue 29): shown as "by your agent".
@@ -367,17 +385,20 @@ class Live:
                 out[name] = _when(body.get(name), name.capitalize())
         if 'start' in out and 'end' in out and bool(DATE.match(out['start'])) != bool(DATE.match(out['end'])):
             raise LiveError(400, 'invalid_time', 'Start and end must both be dates (all day) or both times.')
-        if 'start' in out and 'end' in out and out['end'] < out['start']:
+        zones = {}
+        for name in ('time_zone', 'end_time_zone'):
+            if name in body and body[name]:
+                if not isinstance(body[name], str) or not re.match(r'^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$', body[name]):
+                    raise LiveError(400, 'invalid_time_zone', 'Unknown time zone.')
+                zones[name] = body[name]
+        if 'start' in out and 'end' in out and _ends_first(out['start'], out['end'], zones.get('time_zone'), zones.get('end_time_zone')):
             raise LiveError(400, 'invalid_time', 'The event ends before it starts.')
         for name, limit in (('location', 300), ('description', 4000)):
             if name in body:
                 if not isinstance(body[name], str) or len(body[name]) > limit:
                     raise LiveError(400, f'invalid_{name}', f'{name.capitalize()} is too long.')
                 out[name] = body[name]
-        if 'time_zone' in body and body['time_zone']:
-            if not isinstance(body['time_zone'], str) or not re.match(r'^[A-Za-z_]+(/[A-Za-z0-9_+\-]+){0,2}$', body['time_zone']):
-                raise LiveError(400, 'invalid_time_zone', 'Unknown time zone.')
-            out['time_zone'] = body['time_zone']
+        out.update(zones)
         if 'attendees' in body:
             people = body['attendees']
             if not isinstance(people, list) or len(people) > 50 or not all(isinstance(p, str) and EMAIL.match(p) for p in people):

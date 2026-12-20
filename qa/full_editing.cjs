@@ -183,6 +183,20 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       await page.waitForSelector('[data-guests-field]');
       assert.equal(await page.locator('[data-details]').isVisible(), false, 'Outlook: no detail controls');
       await page.locator('[data-close]').click();
+      // Time zones (part 12): a flight from Bangkok that lands in Tokyo keeps both zones; its times show in them.
+      await openAt(page, `event=${encodeURIComponent(G(4))}&day=2026-11-12`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-ev-zone]');
+      assert.equal((await page.locator('[data-ev-zone] .v').textContent()).trim(), 'Asia/Bangkok → Asia/Tokyo');
+      await page.locator('[data-edit]').click(); await page.waitForSelector('[data-details]');
+      assert.ok(await page.locator('[data-zone-field]').isVisible(), 'zone pickers on Google');
+      assert.deepEqual([await page.inputValue('[name=zone]'), await page.inputValue('[name=endZone]')], ['Asia/Bangkok', 'Asia/Tokyo']);
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30'], 'times in each zone');
+      if (shots && name === 'phone') { await page.locator('[data-zone-field]').scrollIntoViewIfNeeded(); await page.screenshot({path: path.join(shots, 'zones-form.png')}); }
+      await page.fill('[data-form] [name=end]', '18:00');
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      const fl = sent.at(-1)[1];
+      assert.deepEqual([fl.start, fl.end, fl.time_zone, fl.end_time_zone], ['2026-11-12T10:00', '2026-11-12T18:00', 'Asia/Bangkok', 'Asia/Tokyo']);
+      checks.push(`${name}: a Bangkok to Tokyo flight shows both zones, its times in each, and saves both`);
       checks.push(`${name}: event colour / Free / Private on the sheet; Edit sets Meet, reminders (30 min + 1 day, or none), colour, Free and Private and sends only what changed; none on Outlook`);
 
       // Search: a guest's name finds the event; tapping the hit opens it.

@@ -518,6 +518,8 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .sheet .wc-sw input:checked + i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sheet .wc-sw input:focus-visible + i { outline: 2px solid var(--violet); outline-offset: 2px; }
 .sheet [data-rem-field] select { margin-top: 6px; }
+.ev-form .two.wc-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.ev-form .two.wc-even[hidden] { display: none; }
 .sheet .wc-search input { width: 100%; }
 .sheet .wc-results { list-style: none; margin: 8px 0 0; padding: 0; }
 .sheet .wc-hit { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 2px; border-top: 1px solid var(--line); text-align: left; color: var(--ink); }

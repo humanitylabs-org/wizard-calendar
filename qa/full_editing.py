@@ -110,7 +110,7 @@ def main():
         check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
 
         # Contract 1.9: event details read and written.
-        check('Google lists the details it can write, Outlook none', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'meet', 'reminders', 'visibility']
+        check('Google lists the details it can write, Outlook none', cals['live:google:me@gmail.com']['features'] == ['busy', 'color', 'end_time_zone', 'meet', 'reminders', 'visibility']
               and cals['live:microsoft:me@outlook.com']['features'] == [])
         trip = ev['google-3']
         check('an event carries its colour, Free and Private', (trip['color_id'], trip['busy'], trip['visibility']) == ('11', False, 'private')
@@ -131,6 +131,20 @@ def main():
                                ({'add_meet': 'yes'}, 'invalid_add_meet')):
             status, bad = req('/api/live/update', {**G, 'id': 'google-1', **bad_body})
             check(f'refused: {bad_body}', status == 400 and bad['code'] == code)
+
+        # Part 12: a flight from Bangkok to Tokyo; the end is compared as a moment, not as wall-clock text.
+        flight = ev['google-4']
+        check('the end keeps its own zone', (flight['live']['time_zone'], flight['live']['end_time_zone']) == ('Asia/Bangkok', 'Asia/Tokyo'))
+        g.calls.clear()
+        base = {'account': G['account'], 'title': 'Flight', 'start': '2026-12-03T10:00', 'time_zone': 'Asia/Bangkok'}
+        status, _ = req('/api/live/create', {**base, 'end': '2026-12-03T17:30', 'end_time_zone': 'Asia/Tokyo'})
+        check('an end in another zone reaches the source', status == 200 and (g.calls[-1][1]['time_zone'], g.calls[-1][1]['end_time_zone']) == ('Asia/Bangkok', 'Asia/Tokyo'))
+        status, bad = req('/api/live/create', {**base, 'end': '2026-12-03T11:30', 'end_time_zone': 'Asia/Tokyo'})
+        check('11:30 Tokyo is before 10:00 Bangkok: refused', status == 400 and bad['code'] == 'invalid_time')
+        status, _ = req('/api/live/create', {**base, 'time_zone': 'Asia/Tokyo', 'end': '2026-12-03T09:30', 'end_time_zone': 'Asia/Bangkok'})
+        check('10:00 Tokyo to 09:30 Bangkok is 90 minutes: allowed', status == 200)
+        status, bad = req('/api/live/create', {**base, 'end': '2026-12-03T17:30', 'end_time_zone': 'Mars/Olympus'})
+        check('an unknown end zone is refused', status == 400 and bad['code'] == 'invalid_time_zone')
     finally:
         proc.kill()
     print('full editing: all checks passed')
