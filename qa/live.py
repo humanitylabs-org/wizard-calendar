@@ -77,6 +77,12 @@ class Fake:
             def do_GET(self):
                 time.sleep(fake.delay)
                 assert not self.headers.get('Origin') and not self.headers.get('Cookie')
+                # FAKE_SIGNIN_DIR=<dir> (issue 119): the app is installed but has no account until <dir>/<sid> exists,
+                # like James's box, where calendars came only through Connected accounts until he connected Google.
+                gate = os.environ.get('FAKE_SIGNIN_DIR')
+                if gate and not (Path(gate) / sid).exists():
+                    return self.reply(200, {'accounts': [], 'calendar_access': {'level': fake.level, 'label': fake.level},
+                                            'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': []}})
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
                                  'calendar_access': {'level': fake.level, 'label': fake.level},
                                  # Contract 1.8 (issue 111): the Google fake can save without mailing guests; Outlook can't.

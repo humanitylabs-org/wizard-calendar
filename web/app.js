@@ -526,7 +526,14 @@
   function readOnlyNote(cal) {
     // Connected accounts (issue 31) shares calendars read-only: it has no way to change an event.
     const from = cal?.source === 'connected-accounts' ? 'Connected accounts, which shares calendars read-only' : 'a private iCal link, which is read-only';
-    if (liveCals().length) return `<p class="note" data-read-only>This event comes from ${from}. Change it in Google Calendar; it shows here on the next sync.</p>`;
+    // Issue 119: connecting the account in the Google app (Microsoft for Outlook) makes this very calendar changeable
+    // here (it then shows once, from that app), so offer that instead of sending the owner out to Google Calendar.
+    if (cal?.source === 'connected-accounts') {
+      const src = cal.provider === 'microsoft' ? 'microsoft' : 'google', name = src === 'microsoft' ? 'Microsoft' : 'Google';
+      return `<p class="note" data-read-only>This event comes from ${from}. Connect ${name} to change or delete it here.</p><div class="live-acts"><button class="btn primary" data-connect="${src}">Connect ${name} to change it here</button></div>`;
+    }
+    // "On this Wizard" is always there (0.3.28) and doesn't make a Google calendar changeable: count only Google and Microsoft.
+    if (liveCals().some((c) => !c.local)) return `<p class="note" data-read-only>This event comes from ${from}. Change it in Google Calendar; it shows here on the next sync.</p>`;
     return `<p class="note" data-read-only>This event comes from ${from}. Connect Google or Microsoft to add, change and delete events and answer invites here.</p><div class="live-acts"><button class="btn primary" data-connect-any>Connect Google or Microsoft</button></div>`;
   }
   function writableHelp() {

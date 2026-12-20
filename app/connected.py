@@ -65,6 +65,16 @@ def _when(value, all_day):
         return None
 
 
+def _provider(*rows):
+    """'microsoft' when Connected accounts marks the account or calendar as Microsoft/Outlook, else 'google' (its
+    calendar sharing is Google's today)."""
+    for row in rows:
+        value = str(row.get('provider') or '').lower()
+        if value:
+            return 'microsoft' if value in ('microsoft', 'outlook') else 'google'
+    return 'google'
+
+
 def _https(value):
     if not isinstance(value, str) or len(value) > 2000:
         return ''
@@ -158,15 +168,16 @@ class Connected:
                         'link': _https(e.get('html_link')), 'meet': _https(e.get('meet')), 'readOnly': SOURCE})
         return out, value.get('truncated') is True
 
-    def window(self, start, end, skip_emails=(), wait=True):
+    def window(self, start, end, skip_emails=(), wait=True, skip_microsoft=()):
         """Calendars and events for [start, end) (dates). Accounts also connected through the Google app (skip_emails)
-        are left out, so an account connected both ways shows once, from the source that can change it. wait=False
+        are left out, so an account connected both ways shows once, from the source that can change it; a Microsoft
+        account (provider 'microsoft') likewise when it is in the Microsoft app (skip_microsoft). wait=False
         may answer from an older read at once, marked 'stale', while Connected accounts is read again (issue 108)."""
         empty = {'calendars': [], 'events': [], 'errors': []}
         link = self.link()
         if not link or not (isinstance(start, str) and DATE.match(start) and isinstance(end, str) and DATE.match(end)):
             return empty
-        skip = {str(x).lower() for x in skip_emails}
+        skip = {('google', str(x).lower()) for x in skip_emails} | {('microsoft', str(x).lower()) for x in skip_microsoft}
         key = (start, end, tuple(sorted(skip)))
         value, stale = self.kept.get(key, lambda: self._window(link, start, end, skip), wait)
         return dict(value, stale=True) if stale else value
@@ -185,11 +196,14 @@ class Connected:
                 if not isinstance(item, dict) or item.get('account') not in allowed or not isinstance(item.get('id'), str):
                     continue
                 email = str(item.get('email') or allowed[item['account']].get('email') or '')[:300]
-                if email.lower() in skip:
+                provider = _provider(item, allowed[item['account']])
+                if (provider, email.lower()) in skip:
                     continue
                 cid = 'ca:' + _hash(item['account'], item['id'])
                 name = str(item.get('name') or email or 'Google')[:300]
-                cal = {'id': cid, 'name': name, 'email': email, 'source': SOURCE, 'readOnly': True}
+                # provider (issue 119): the source app that can change this calendar once its account is connected
+                # there; the event sheet offers that app's connect button.
+                cal = {'id': cid, 'name': name, 'email': email, 'source': SOURCE, 'readOnly': True, 'provider': provider}
                 try:
                     rows_, truncated = self._events(link, cid, item['account'], item['id'], start, end)
                     events += rows_
@@ -204,7 +218,7 @@ class Connected:
             # they don't silently vanish, and say why. Nothing shared before: say nothing.
             if not self.last_good:
                 return {'calendars': [], 'events': [], 'errors': []}
-            calendars = [cal for cal in self.last_good if str(cal.get('email', '')).lower() not in skip]
+            calendars = [cal for cal in self.last_good if (cal.get('provider'), str(cal.get('email', '')).lower()) not in skip]
             errors.append(f'{NAME}: {CODES.get(error.code, "not reachable right now")}')
         return {'calendars': calendars, 'events': events, 'errors': errors}
 

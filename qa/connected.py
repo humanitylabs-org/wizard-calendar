@@ -40,6 +40,8 @@ class FakeConnected:
             {'account': 'acc-work', 'email': 'work@example.com', 'calendar_allowed': True, 'status': 'active'},
             {'account': 'acc-me', 'email': 'me@gmail.com', 'calendar_allowed': True, 'status': 'active'},  # also in the Google app
             {'account': 'acc-off', 'email': 'off@example.com', 'calendar_allowed': False, 'status': 'active'},
+            # Issue 119: an Outlook account (also in the Microsoft app): its calendar is Microsoft's to change.
+            {'account': 'acc-ms', 'email': 'me@outlook.com', 'calendar_allowed': True, 'status': 'active', 'provider': 'microsoft'},
         ]
         fake = self
 
@@ -68,7 +70,8 @@ class FakeConnected:
                         {'account': 'acc-work', 'email': 'work@example.com', 'id': 'work@example.com', 'name': 'Work', 'primary': True},
                         {'account': 'acc-work', 'email': 'work@example.com', 'id': 'broken@group', 'name': 'Team'},
                         {'account': 'acc-me', 'email': 'me@gmail.com', 'id': 'me@gmail.com', 'name': 'Me'},
-                        {'account': 'acc-off', 'email': 'off@example.com', 'id': 'off@example.com', 'name': 'Off'}]})
+                        {'account': 'acc-off', 'email': 'off@example.com', 'id': 'off@example.com', 'name': 'Off'},
+                        {'account': 'acc-ms', 'email': 'me@outlook.com', 'id': 'outlook-cal', 'name': 'Outlook'}]})
                 if self.path == '/service/calendar/events' and set(body or {}) == {'account', 'calendar_id', 'time_min', 'time_max'}:
                     if body['calendar_id'] == 'broken@group':
                         return self.reply(409, {'error': 'reauth_required'})
@@ -142,7 +145,9 @@ def main():
         check('Google and Microsoft calendars still show next to them', {c['id'] for c in view['calendars'] if c.get('live') and not c.get('local')}
               == {'live:google:me@gmail.com', 'live:microsoft:me@outlook.com'} and view['mode'] == 'live')
         check('an account also in the Google app shows once (from the Google app)', not any(c['name'] == 'Me' for c in shared))
+        check('an Outlook account also in the Microsoft app shows once (from the Microsoft app)', not any(c['name'] == 'Outlook' for c in shared))
         check('an account not allowed for Calendar stays out', not any(c['name'] == 'Off' for c in shared))
+        check('each shared calendar names the app that can change it (issue 119)', {c['provider'] for c in shared} == {'google'})
         work = next(c for c in shared if c['name'] == 'Work')
         rows = {e['title']: e for e in view['events'] if e['cal'] == work['id']}
         check('timed and all-day events', rows['Planning']['start'] == '2026-11-04T10:00:00+07:00' and not rows['Planning']['allDay']
@@ -197,7 +202,10 @@ def main():
         procs.append(proc)
         status, view = req(host3, '/api/events', headers=owner)
         names = sorted(c['name'] for c in view['calendars'] if c.get('source') == 'connected-accounts')
-        check('with only Connected accounts every allowed account shows', status == 200 and names == ['Me', 'Team', 'Work'])
+        check('with only Connected accounts every allowed account shows', status == 200 and names == ['Me', 'Outlook', 'Team', 'Work'])
+        check('an Outlook account is offered to the Microsoft app, the rest to Google (issue 119)',
+              {c['name']: c['provider'] for c in view['calendars'] if c.get('source') == 'connected-accounts'}
+              == {'Me': 'google', 'Outlook': 'microsoft', 'Team': 'google', 'Work': 'google'})
         ids = {c['id'] for c in view['calendars']}
         check('an old snapshot copy of a Connected accounts calendar shows once, from the live copy (issue 52)',
               stale_work not in ids and not any(e['cal'] == stale_work for e in view['events'])
