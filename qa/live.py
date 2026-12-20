@@ -86,7 +86,7 @@ class Fake:
                 self.reply(200, {'accounts': [{'email': fake.email, 'status': 'active', 'services': ['gmail' if sid == 'google' else 'mail', 'calendar'], 'via': 'composio'}],
                                  'calendar_access': {'level': fake.level, 'label': fake.level},
                                  # Contract 1.8 (issue 111): the Google fake can save without mailing guests; Outlook can't.
-                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates', 'color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone', 'recurrence'] if sid == 'google'
+                                 'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'features': ['send_updates', 'color', 'busy', 'visibility', 'reminders', 'meet', 'end_time_zone', 'recurrence', 'series_move_day'] if sid == 'google'
                                                   # Outlook (wizard-microsoft 1.9): one reminder, no colour, no zones.
                                                   else ['busy', 'visibility', 'reminders', 'reminders_one', 'meet']}})
 
@@ -256,7 +256,7 @@ def main():
         check('series resize sends only the end shift, nothing else', status == 200 and sent == {
             'account': 'me@gmail.com', 'calendar_id': 'primary', 'id': 'google-standup', 'scope': 'series', 'shift_end_minutes': 30})
         n = len([c for c in g.calls if c[0] == 'calendar_update_event'])
-        for bad in ({**series, 'shift_start_minutes': 1440}, {**series, 'shift_start_minutes': '60'}, {**series, 'shift_end_minutes': True},
+        for bad in ({**series, 'shift_start_minutes': 10081}, {**series, 'shift_start_minutes': '60'}, {**series, 'shift_end_minutes': True},
                     {**series, 'shift_start_minutes': 0, 'shift_end_minutes': 0}):
             status, value = req('/api/live/update', bad, owner)
             check(f'bad series shift refused: {value.get("code")}', status == 400)

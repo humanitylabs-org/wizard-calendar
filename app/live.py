@@ -176,7 +176,7 @@ def _iso(value, all_day):
 
 
 # Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
-DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone', 'recurrence')
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone', 'recurrence', 'series_move_day')
 COLORS = tuple(str(n) for n in range(1, 12))
 VISIBILITY = ('default', 'public', 'private')
 RRULE_CHARS = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=;,+-')
@@ -463,8 +463,10 @@ class Live:
         shifts = {}
         for name in ('shift_start_minutes', 'shift_end_minutes'):
             value = body.get(name, 0)
-            if isinstance(value, bool) or not isinstance(value, int) or abs(value) > 1439:
-                raise LiveError(400, 'invalid_shift', 'Move a series by less than a day.')
+            # Up to a week either way (issue 111 part 4: a source with series_move_day moves a series to another day;
+            # an older source still refuses a day change itself).
+            if isinstance(value, bool) or not isinstance(value, int) or abs(value) > 10080:
+                raise LiveError(400, 'invalid_shift', 'Move a series by up to a week.')
             if value:
                 shifts[name] = value
         # A new repeat rule for the whole series (issue 111, contract 1.10), with the text fields changed in the same save.
