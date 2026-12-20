@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Edit like Google Calendar (issue 111, switch full-editing), the box half: each guest's answer in the events, search
-(GET api/search: off while the switch is off; every word in title, place, notes or guests), and guests forwarded on
-create and update. Synthetic fakes only (qa/live.py's Fake), no network.
+(GET api/search: off while the switch is off; every word in title, place, notes or guests). Synthetic fakes only (qa/live.py's Fake), no network.
 
 python3 qa/full_editing.py
 """
@@ -85,18 +84,6 @@ def main():
         status, found = req('/api/search?q=lunch', headers={})
         check('agents cannot search the owner page', status == 403)
 
-        g.calls.clear()
-        status, made = req('/api/live/create', {'account': 'live:google:me@gmail.com', 'title': 'Plan', 'start': '2026-12-01T10:00',
-                                                'end': '2026-12-01T11:00', 'time_zone': 'Asia/Bangkok', 'attendees': ['bob@example.com', 'zed@example.com']})
-        sent = [c[1] for c in g.calls if c[0] == 'calendar_create_event']
-        check('guests go with a new event', status == 200 and sent and sent[0]['attendees'] == ['bob@example.com', 'zed@example.com'])
-        status, _ = req('/api/live/update', {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary', 'id': 'google-1', 'attendees': ['me@gmail.com', 'bob@example.com']})
-        sent = [c[1] for c in g.calls if c[0] == 'calendar_update_event']
-        check('removing a guest sends the shorter list', status == 200 and sent and sent[-1]['attendees'] == ['me@gmail.com', 'bob@example.com'])
-        status, _ = req('/api/live/update', {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary', 'id': 'google-1', 'attendees': []})
-        check('removing every guest is allowed', status == 200 and [c[1] for c in g.calls if c[0] == 'calendar_update_event'][-1]['attendees'] == [])
-        status, bad = req('/api/live/update', {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary', 'id': 'google-1', 'attendees': ['not an email']})
-        check('a guest must be an email address', status == 400)
     finally:
         proc.kill()
     print('full editing: all checks passed')

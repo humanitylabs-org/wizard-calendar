@@ -494,7 +494,7 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
   html[data-wc-wizard-tabs] dialog.wc-sheet[open] { max-height: calc(100dvh - 2 * (76px + env(safe-area-inset-bottom))); }
 }
 
-/* Edit like Google Calendar (issue 111, switch full-editing): guests with answers, guest chips, search. */
+/* Edit like Google Calendar (issue 111, switch full-editing): guests with answers, search. */
 .sheet .wc-guests { list-style: none; margin: 0; padding: 0; white-space: normal; }
 .sheet .wc-guests li { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
 .sheet .wc-gn { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
@@ -502,14 +502,6 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .sheet .wc-a-accepted { color: var(--green); }
 .sheet .wc-a-declined { color: var(--red); }
 .sheet .wc-a-tentative { color: var(--amber); }
-.sheet .wc-glist { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; }
-.sheet .wc-glist:empty { display: none; }
-.sheet .wc-gchip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 4px 4px 10px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--ink); font-size: .875rem; }
-.sheet .wc-gchip span { min-width: 0; overflow-wrap: anywhere; }
-.sheet .wc-gchip button { min-width: 28px; min-height: 28px; border-radius: 50%; color: var(--ink-2); }
-.sheet .wc-gadd { display: flex; gap: 8px; margin-top: 6px; }
-.sheet .wc-gadd { align-items: center; }
-.sheet .wc-gadd input { flex: 1; min-width: 0; margin-top: 0; }
 .sheet .wc-search input { width: 100%; }
 .sheet .wc-results { list-style: none; margin: 8px 0 0; padding: 0; }
 .sheet .wc-hit { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 2px; border-top: 1px solid var(--line); text-align: left; color: var(--ink); }

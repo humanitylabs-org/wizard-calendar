@@ -1,8 +1,7 @@
 /* Edit like Google Calendar (issue 111, switch full-editing), the page half, at phone size and on a wide and a narrow
  * desktop window:
  * - Off: no Search button, no Duplicate, no Guests field, and dragging across empty time does nothing new.
- * - On: the sheet lists each guest with their answer; Guests on the form (add, remove) go to api/live/create and
- *   api/live/update (an edit sends them only when the list changed); Duplicate opens a filled New event form;
+ * - On: the sheet lists each guest with their answer; Duplicate opens a filled New event form (no guests invited);
  *   Search finds events by title, place, notes or guest and a hit opens the event; a mouse drag, or a held finger
  *   dragged, across empty time opens New event set to that span.
  * Run against two qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core): one with SWITCHES_ON=full-editing, one without:
@@ -71,39 +70,19 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       assert.equal(await page.inputValue('[data-form] [name=title]'), 'Standup');
       assert.equal(await page.inputValue('[data-form] [name=day]'), '2026-11-02');
       assert.equal(await page.inputValue('[data-form] [name=start]'), '09:00');
-      assert.deepEqual(await page.locator('.wc-gchip span').allInnerTexts(), ['bob@example.com', 'cara@example.com', 'dev@example.com', 'eve@example.com']);
       await page.locator('[data-form] [type=submit]').click();
       await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
       const [kind, body] = sent.at(-1);
       assert.equal(kind, 'create');
       assert.equal(body.title, 'Standup'); assert.equal(body.start, '2026-11-02T09:00'); assert.equal(body.end, '2026-11-02T09:15');
-      assert.deepEqual(body.attendees, ['bob@example.com', 'cara@example.com', 'dev@example.com', 'eve@example.com']);
-      checks.push(`${name}: Duplicate opens a filled New event form and adds the copy with its guests`);
+      assert.equal('attendees' in body, false, 'a copy invites nobody (no mail to the guests)');
+      checks.push(`${name}: Duplicate opens a filled New event form and adds the copy, inviting nobody`);
 
-      // Edit: remove Cara, add Zed (Enter adds), save sends the new list with the owner's own row kept.
-      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
-      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]');
-      await page.locator('[data-edit]').click();
-      await page.waitForSelector('[data-guests-field]');
-      if (shots && name === 'phone') await page.screenshot({path: path.join(shots, 'guests-form.png')});
-      await page.locator('[data-guest-remove="cara@example.com"]').click();
-      await page.fill('[data-form] [name=guest]', 'zed@example.com'); await page.press('[data-form] [name=guest]', 'Enter');
-      assert.deepEqual(await page.locator('.wc-gchip span').allInnerTexts(), ['bob@example.com', 'dev@example.com', 'eve@example.com', 'zed@example.com']);
-      await page.fill('[data-form] [name=guest]', 'not-an-email'); await page.locator('[data-guest-add]').click();
-      assert.match(await page.locator('[data-c-msg]').last().textContent(), /isn’t an email address/);
-      await page.fill('[data-form] [name=guest]', '');
-      await page.locator('[data-form] [type=submit]').click();
-      await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
-      assert.equal(sent.at(-1)[0], 'update');
-      assert.deepEqual(sent.at(-1)[1].attendees, ['me@gmail.com', 'bob@example.com', 'dev@example.com', 'eve@example.com', 'zed@example.com']);
-      // An edit that leaves the guests alone sends no guests (no new invite mail).
+      // Guests are not editable here yet: adding them waits for the Send / Don't send choice in the source apps.
       await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
-      await page.fill('[data-form] [name=title]', 'Standup 2'); await page.locator('[data-form] [type=submit]').click();
-      await page.waitForFunction(() => document.querySelector('[data-sheet]').hidden);
-      assert.equal(sent.at(-1)[1].title, 'Standup 2'); assert.equal('attendees' in sent.at(-1)[1], false);
-      checks.push(`${name}: Edit removes and adds guests (saved list keeps you), an unchanged list is not sent`);
-
+      assert.equal(await page.locator('[data-guests-field]').count(), 0, 'no Guests field until Send / Don’t send exists');
+      await page.locator('[data-close]').click();
       // Search: a guest's name finds the event; tapping the hit opens it.
       await page.locator('[data-search]').click();
       await page.fill('[data-search-q]', 'cara');

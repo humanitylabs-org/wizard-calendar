@@ -584,43 +584,14 @@
     try { await livePost('api/live/delete', { ...target(e), ...(which === 'all' ? { scope: 'series' } : {}) }); closeSheet(); toast(which === 'all' ? 'Every repeat deleted' : 'Event deleted'); await load(false); }
     catch (err) { btn.disabled = false; if (sheetOpen) say(err.message); else toast(err.message); }
   }
-  // ---- Edit like Google Calendar (issue 111, switch full-editing): guests, Duplicate, Search, drag across empty time ----
+  // ---- Edit like Google Calendar (issue 111, switch full-editing): guest answers, Duplicate, Search, drag across empty time.
+  // Adding and removing guests waits for the source apps' Send / Don't send choice (wizard.mail-calendar addition). ----
   const fullEdit = () => switchOn('full-editing');
   const GUEST_ANSWER = { accepted: 'Going', tentative: 'Maybe', declined: 'Not going', none: 'No answer yet' };
   function guestRows(e) {
     const people = (e.people || []).filter((p) => p.email);
     if (!people.length) return '';
     return `<ul class="wc-guests">${people.map((p) => `<li data-guest="${esc(p.email)}"><span class="wc-gn">${esc(p.name || p.email)}${p.self ? ' (you)' : ''}${p.organizer ? ' · organiser' : ''}</span><span class="wc-ga wc-a-${esc(p.response)}">${GUEST_ANSWER[p.response] || GUEST_ANSWER.none}</span></li>`).join('')}</ul>`;
-  }
-  const GUEST_FIELD = `<div class="field" data-guests-field>Guests<ul class="wc-glist" data-guest-list></ul>
-          <div class="wc-gadd"><input type="email" name="guest" placeholder="Add a guest’s email" autocomplete="off" aria-label="Add a guest’s email"><button type="button" class="btn" data-guest-add>Add</button></div></div>`;
-  const GUEST_EMAIL = /^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/;
-  function drawGuests(f) {
-    const ul = f.querySelector('[data-guest-list]');
-    ul.innerHTML = f.guests.list.map((g) => `<li class="wc-gchip"><span>${esc(g)}</span><button type="button" data-guest-remove="${esc(g)}" aria-label="Remove ${esc(g)}">✕</button></li>`).join('');
-  }
-  function addGuest(f) {
-    const raw = f.guest.value.split(/[\s,;]+/).filter(Boolean);
-    if (!raw.length) return true;
-    const bad = raw.find((x) => !GUEST_EMAIL.test(x));
-    if (bad) { say(`“${bad}” isn’t an email address.`); return false; }
-    for (const x of raw) if (!f.guests.list.some((g) => g.toLowerCase() === x.toLowerCase())) f.guests.list.push(x);
-    if (f.guests.list.length > 49) { f.guests.list.length = 49; say('An event here can have up to 49 guests.'); }
-    f.guest.value = ''; drawGuests(f); return true;
-  }
-  function guestsForm(f, src, cals) {
-    f.guests = { list: (src?.people || []).filter((p) => !p.self).map((p) => p.email) };
-    drawGuests(f);
-    f.querySelector('[data-guest-add]').addEventListener('click', () => { addGuest(f); f.guest.focus(); });
-    f.guest.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addGuest(f); } });
-    f.querySelector('[data-guest-list]').addEventListener('click', (ev) => {
-      const b = ev.target.closest('[data-guest-remove]'); if (!b) return;
-      f.guests.list = f.guests.list.filter((g) => g !== b.dataset.guestRemove); drawGuests(f);
-    });
-    // This Wizard's own calendar keeps no guests: the field shows only for Google and Microsoft calendars.
-    const field = f.querySelector('[data-guests-field]');
-    const syncG = () => { if (f.cal) field.hidden = !!(cals.find((c) => c.id === f.cal.value) || {}).local; };
-    f.cal?.addEventListener('change', syncG); syncG();
   }
   function duplicate(btn) {
     const e = evById(btn.dataset.dup); if (!e) return;
@@ -682,7 +653,6 @@
         <div class="two"><label class="field">Ends<input type="date" name="endDay" value="${endDay}" required></label><label class="field t">Time<input type="time" name="end" value="${hhmm(em)}" step="300"></label></div>
         ${hasLocal && (!e || e.live?.local) ? repeatSel : ''}
         <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
-        ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
         ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
         <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. Times are ${esc(TZ)}.</p>
@@ -694,7 +664,6 @@
     const repF = f.querySelector('[data-repeat-field]');
     const syncRep = () => { if (repF && f.cal) repF.hidden = !(cals.find((c) => c.id === f.cal.value) || {}).local; };
     f.cal?.addEventListener('change', syncRep); syncRep();
-    if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
     f.day.addEventListener('change', () => { if (f.endDay.value < f.day.value) f.endDay.value = f.day.value; });
     f.addEventListener('submit', (ev) => { ev.preventDefault(); save(f, e); });
     showSheet();
@@ -723,14 +692,6 @@
         if (!which) return;
         if (which === 'all') body.scope = 'series'; else delete body.repeat;
       }
-    }
-    if (f.guests) {
-      // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
-      // own row stays on the event.
-      if (f.guest.value.trim() && !addGuest(f)) return;
-      const list = f.guests.list, keep = (e?.people || []).filter((p) => p.self).map((p) => p.email);
-      const was = (e?.people || []).filter((p) => !p.self).map((p) => p.email.toLowerCase()).sort().join(',');
-      if (e ? list.map((x) => x.toLowerCase()).sort().join(',') !== was : list.length) body.attendees = [...keep, ...list];
     }
     const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
     try {
