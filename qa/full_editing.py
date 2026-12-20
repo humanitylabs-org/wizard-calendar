@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Edit like Google Calendar (issue 111, switch full-editing), the box half: each guest's answer in the events, search
-(GET api/search: off while the switch is off; every word in title, place, notes or guests). Synthetic fakes only (qa/live.py's Fake), no network.
+(GET api/search: off while the switch is off; every word in title, place, notes or guests), and the owner's Send /
+Don't send (contract 1.8 send_updates) passed to the source app. Synthetic fakes only (qa/live.py's Fake), no network.
 
 python3 qa/full_editing.py
 """
@@ -84,6 +85,28 @@ def main():
         status, found = req('/api/search?q=lunch', headers={})
         check('agents cannot search the owner page', status == 403)
 
+        cals = {c['id']: c for c in view['calendars']}
+        check('Google can skip guest mail, Outlook cannot', cals['live:google:me@gmail.com']['sendUpdates'] is True
+              and cals['live:microsoft:me@outlook.com']['sendUpdates'] is False)
+        g.calls.clear()
+        G = {'account': 'live:google:me@gmail.com', 'calendar_id': 'primary'}
+        status, _ = req('/api/live/create', {'account': G['account'], 'title': 'Plan', 'start': '2026-12-01T10:00', 'end': '2026-12-01T11:00',
+                                             'time_zone': 'Asia/Bangkok', 'attendees': ['bob@example.com'], 'send_updates': 'none'})
+        status2, _ = req('/api/live/update', {**G, 'id': 'google-1', 'attendees': ['me@gmail.com', 'zed@example.com'], 'send_updates': 'all'})
+        status3, _ = req('/api/live/update', {**G, 'id': 'google-1', 'scope': 'series', 'shift_start_minutes': 30, 'shift_end_minutes': 30, 'send_updates': 'none'})
+        status4, _ = req('/api/live/delete', {**G, 'id': 'google-1', 'send_updates': 'none'})
+        sent = [(c[0], c[1].get('send_updates'), c[1].get('attendees')) for c in g.calls if c[0] != 'calendar_list_events']
+        check('Send / Don\'t send reaches the source on create, edit, series move and delete',
+              (status, status2, status3, status4) == (200, 200, 200, 200) and sent == [
+                  ('calendar_create_event', 'none', ['bob@example.com']), ('calendar_update_event', 'all', ['me@gmail.com', 'zed@example.com']),
+                  ('calendar_update_event', 'none', None), ('calendar_delete_event', 'none', None)])
+        g.calls.clear()
+        status, _ = req('/api/live/delete', {**G, 'id': 'google-1'})
+        check('without a choice nothing extra is sent (the source default)', status == 200 and 'send_updates' not in g.calls[-1][1])
+        status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'title': 'x', 'send_updates': 'some'})
+        check('an unknown choice is refused', status == 400 and bad['code'] == 'invalid_send_updates')
+        status, bad = req('/api/live/update', {**G, 'id': 'google-1', 'send_updates': 'none'})
+        check('a choice alone is not a change', status == 400 and bad['code'] == 'nothing_to_change')
     finally:
         proc.kill()
     print('full editing: all checks passed')
