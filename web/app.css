@@ -493,6 +493,13 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 @media (max-width: 559px) {
   html[data-wc-wizard-tabs] dialog.wc-sheet[open] { max-height: calc(100dvh - 2 * (76px + env(safe-area-inset-bottom))); }
 }
+/* The event sheet, Edit event and New event (issue 118) sit on the window's bottom edge, so on phone size their last
+   lines (Duplicate, Save, reminders, colour) scrolled to just under Wizard's floating view bar and could not be reached.
+   They scroll on until their last line ends above the bar; a swipe on the sheet never moves the hours behind it. */
+.sheet { overscroll-behavior: contain; }
+@media (max-width: 559px) {
+  html[data-wc-wizard-tabs] .sheet { padding-bottom: calc(22px + 76px + env(safe-area-inset-bottom)); }
+}
 
 /* Edit like Google Calendar (issue 111, switch full-editing): guests with answers, guest chips, search. */
 .sheet .wc-guests { list-style: none; margin: 0; padding: 0; white-space: normal; }
