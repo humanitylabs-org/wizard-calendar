@@ -39,12 +39,17 @@ class Fake:
         self.events = [
             {'id': f'{sid}-1', 'calendar_id': 'primary', 'title': 'Standup', 'all_day': False,
              'start': {'date_time': '2026-11-02T09:00:00+07:00', 'time_zone': 'Asia/Bangkok'}, 'end': {'date_time': '2026-11-02T09:15:00+07:00', 'time_zone': 'Asia/Bangkok'},
-             'attendees': [], 'is_organizer': True, 'my_response': 'organizer', 'link': 'https://calendar.example/1', 'recurring': True,
+             # Guests with every answer (issue 111: the sheet lists each one's answer).
+             'attendees': [{'email': email, 'self': True, 'organizer': True, 'response': 'accepted'},
+                           {'email': 'bob@example.com', 'name': 'Bob', 'response': 'accepted'},
+                           {'email': 'cara@example.com', 'name': 'Cara', 'response': 'declined'},
+                           {'email': 'dev@example.com', 'response': 'tentative'}, {'email': 'eve@example.com', 'response': 'none'}],
+             'is_organizer': True, 'my_response': 'organizer', 'link': 'https://calendar.example/1', 'recurring': True,
              # Contract 1.5 names the series; the Microsoft fake plays a source from before 1.5 (no series_id).
              **({'series_id': 'google-standup'} if sid == 'google' else {})},
             {'id': f'{sid}-2', 'calendar_id': 'primary', 'title': 'Lunch <b>invite</b>', 'all_day': False,
              'start': {'date_time': '2026-11-03T12:00:00', 'time_zone': 'Asia/Bangkok'}, 'end': {'date_time': '2026-11-03T13:00:00', 'time_zone': 'Asia/Bangkok'},
-             'attendees': [{'email': email, 'self': True, 'response': 'none'}, {'email': 'anna@example.com', 'name': 'Anna', 'organizer': True}],
+             'attendees': [{'email': email, 'self': True, 'response': 'none'}, {'email': 'anna@example.com', 'name': 'Anna', 'organizer': True, 'response': 'accepted'}],
              'is_organizer': False, 'my_response': 'none', 'link': 'javascript:alert(1)', 'online_meeting': {'url': 'https://meet.example/x'}},
             {'id': f'{sid}-3', 'calendar_id': 'primary', 'title': 'Trip', 'all_day': True, 'start': {'date': '2026-11-06'}, 'end': {'date': '2026-11-08'},
              'by_agent': True},

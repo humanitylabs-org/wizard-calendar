@@ -284,6 +284,17 @@
         }
       }
     },
+    "/api/search": {
+      "get": {
+        "summary": "Search the owner's events (switch full-editing, issue 111): every word of q in the title, place, notes or guests, half a year back and forward; upcoming first. Owner's own page only (X-Wizard-Request: calendar).",
+        "parameters": [{"name": "q", "in": "query", "required": true, "schema": {"type": "string", "maxLength": 200}}],
+        "responses": {
+          "200": {"description": "{q, events: [{id, cal, title, start, end, allDay, location}], from, to}; at most 50"},
+          "403": {"description": "Not the owner's page"},
+          "404": {"description": "The full-editing switch is off"}
+        }
+      }
+    },
     "/api/live/create": {
       "post": {
         "summary": "Add an event to a connected calendar {account, title, start, end, time_zone?, location?, description?, attendees?}.",

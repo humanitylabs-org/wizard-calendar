@@ -132,6 +132,9 @@ class Source:
         return value if isinstance(value, dict) else {}
 
 
+PEOPLE_ANSWERS = ('accepted', 'tentative', 'declined', 'none')
+
+
 def _key(sid, email):
     return f'live:{sid}:{email}'
 
@@ -242,7 +245,14 @@ class Live:
             'id': f"{account['key']}|{e.get('calendar_id') or 'primary'}|{e['id']}", 'cal': account['key'],
             'title': str(e.get('title') or '(No title)')[:300], 'start': start or '', 'end': end or start or '', 'allDay': all_day,
             'location': str(e.get('location') or '')[:300], 'description': str(e.get('description') or '')[:4000],
-            'guests': guests, 'meet': meet if isinstance(meet, str) and meet.startswith('https://') else '', 'link': link,
+            'guests': guests,
+            # Each guest with their answer (issue 111): accepted / tentative / declined / none; the owner's own row
+            # is marked self, the one who sent the invite organizer.
+            'people': [{'email': str(a.get('email') or '')[:320], 'name': str(a.get('name') or '')[:120],
+                        'response': a.get('response') if a.get('response') in PEOPLE_ANSWERS else 'none',
+                        'self': a.get('self') is True, 'organizer': a.get('organizer') is True}
+                       for a in people[:100] if EMAIL.match(str(a.get('email') or ''))],
+            'meet': meet if isinstance(meet, str) and meet.startswith('https://') else '', 'link': link,
             # The event's own reminders (contract 1.7, wizard-os#1198): minutes before the start; None = unknown.
             'reminders': _reminders(e.get('reminders')),
             'live': {'account': account['key'], 'calendar_id': str(e.get('calendar_id') or 'primary'), 'id': str(e['id']),

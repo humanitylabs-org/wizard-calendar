@@ -2,7 +2,7 @@
 """A disposable Calendar with two fake source apps (qa/live.py's Fake: synthetic Google and Microsoft accounts speaking
 wizard.mail-calendar/1) and the owner grant in place, for browser QA. Nothing talks to Google, Microsoft or Composio.
 
-PORT=18930 python3 qa/live_fake.py   (CONNECTED_ACCOUNTS=1 adds qa/connected.py's fake Connected accounts; prints "ready <url>" once Calendar answers; Ctrl-C stops everything)
+PORT=18930 python3 qa/live_fake.py   (SWITCHES_ON=<id,id> starts those switches on; CONNECTED_ACCOUNTS=1 adds qa/connected.py's fake Connected accounts; prints "ready <url>" once Calendar answers; Ctrl-C stops everything)
 """
 import json
 import os
@@ -30,6 +30,10 @@ def main():
         doc['outgoing']['connected-accounts'] = connected.GRANT
         doc['provider_endpoints'] = {'connected-accounts': ca.base}
     grants.write_text(json.dumps(doc))
+    # SWITCHES_ON=full-editing,...: those Calendar switches start on (an owner POST to api/switches is refused on loopback).
+    on = [x for x in os.environ.get('SWITCHES_ON', '').split(',') if x]
+    if on:
+        (Path(data) / 'switches.json').write_text(json.dumps({x: True for x in on}))
     env = dict(os.environ, PORT=str(port), DATA_DIR=data, ICAL_SYNC_INTERVAL='0', CALENDAR_TIMEZONE='Asia/Bangkok',
                CALENDAR_SOURCES=f'google={g.base},microsoft={m.base}', CALENDAR_DEV_MODE='loopback-single-owner',
                WIZARD_GRANTS_FILE=str(grants))
