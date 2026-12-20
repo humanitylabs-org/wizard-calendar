@@ -464,6 +464,8 @@
     for (const c of doc.calendars || []) slot.set(c.id, /#holiday@/.test(c.id) ? 'var(--k-holiday)' : `var(--k${n++ % 5})`);
     for (const c of doc.calendars || []) c.color = slot.get(c.id);
     for (const e of doc.events || []) if (slot.has(e.cal)) e.color = slot.get(e.cal);
+    // An event's own colour (issue 111, contract 1.9), in the skin's palette.
+    if (fullEdit()) for (const e of doc.events || []) if (e.color_id && calFeatures(e.cal).includes('color')) e.color = gColour(e.color_id) || e.color;
   }
   function renderTodayBtn() { $('[data-today-num]').textContent = +todayKey().slice(8); }
   function goToday() {
@@ -505,12 +507,13 @@
     const desc = notesHtml(e);
     $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>${esc(e.title)}</h2>
       <div class="row"><span class="k">When</span><span class="v">${when}</span></div>
-      <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(e.color)}"></i>${esc(cal?.name || '')}</span></div>
+      <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(cal?.color || e.color)}"></i>${esc(cal?.name || '')}</span></div>
       ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${whereHtml(e.location)}</span></div>` : ''}
       ${e.attendees ? `<div class="row"><span class="k">Guests</span><span class="v">${e.attendees}</span></div>` : ''}
       ${fullEdit() && guestRows(e) ? `<div class="row" data-guest-answers><span class="k">Guests</span><span class="v">${guestRows(e)}</span></div>` : e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
       ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${desc}</span></div>` : ''}
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
+      ${detailRows(e)}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">Join Meet</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
       ${e.live ? liveActions(e) : readOnlyNote(cal)}${fullEdit() && liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
@@ -648,6 +651,133 @@
     });
     box.querySelector('[data-send="all"]').focus();
   }
+  // ---- Event details (contract 1.9, issue 111): Google Meet, the event's own reminders, colour, Busy / Free and
+  // visibility. Each control shows only for a calendar whose source app lists that feature. Colours keep Google's
+  // names but are drawn in the skin's palette, like calendars (no literal colours in an app). ----
+  const GCOLOURS = [['1', 'Lavender', 'color-mix(in oklab, var(--violet) 55%, var(--cyan))'], ['2', 'Sage', 'color-mix(in oklab, var(--green) 60%, var(--ink-3))'],
+    ['3', 'Grape', 'color-mix(in oklab, var(--violet) 55%, var(--pink))'], ['4', 'Flamingo', 'color-mix(in oklab, var(--pink) 60%, var(--amber))'],
+    ['5', 'Banana', 'var(--amber)'], ['6', 'Tangerine', 'color-mix(in oklab, var(--red) 50%, var(--amber))'], ['7', 'Peacock', 'var(--cyan)'],
+    ['8', 'Graphite', 'var(--ink-3)'], ['9', 'Blueberry', 'color-mix(in oklab, var(--violet) 70%, var(--ink-3))'], ['10', 'Basil', 'var(--green)'],
+    ['11', 'Tomato', 'var(--red)']];
+  const gColour = (id) => (GCOLOURS.find((c) => c[0] === id) || [])[2] || '';
+  const REM_PRESETS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
+  function remText(m) {
+    if (!m) return 'At the start';
+    const [n, u] = m % 10080 === 0 ? [m / 10080, 'week'] : m % 1440 === 0 ? [m / 1440, 'day'] : m % 60 === 0 ? [m / 60, 'hour'] : [m, 'minute'];
+    return `${n} ${u}${n === 1 ? '' : 's'} before`;
+  }
+  // Time zones (part 12): an event may start and end in zones other than the box's (a flight Bangkok to Tokyo).
+  const zoneName = (z) => z.replace(/_/g, ' ');
+  const ZONES = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return []; } })();
+  function wallIn(iso, zone) {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]));
+    return { day: `${p.year}-${p.month}-${p.day}`, mins: (+p.hour % 24) * 60 + +p.minute };
+  }
+  // The moment a wall time in a zone stands for (two passes cover a zone's offset change on that day).
+  function instantOf(day, time, zone) {
+    const [y, mo, d] = day.split('-').map(Number), [h, mi] = time.split(':').map(Number), want = Date.UTC(y, mo - 1, d, h, mi);
+    let t = want;
+    for (let i = 0; i < 2; i++) {
+      const w = wallIn(new Date(t).toISOString(), zone);
+      t += want - Date.UTC(+w.day.slice(0, 4), +w.day.slice(5, 7) - 1, +w.day.slice(8, 10), Math.floor(w.mins / 60), w.mins % 60);
+    }
+    return new Date(t).toISOString();
+  }
+  const zoneOpts = (sel) => [...new Set([sel, TZ, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
+  const calFeatures = (calId) => (fullEdit() && ((doc?.calendars || []).find((c) => c.id === calId) || {}).features) || [];
+  function detailRows(e) {
+    if (!fullEdit() || !e.live || e.live.local) return '';
+    const f = calFeatures(e.cal), out = [];
+    if (f.includes('reminders') && Array.isArray(e.reminders)) out.push(['Reminders', e.reminders.length ? e.reminders.map(remText).join(', ') : 'None', 'data-ev-reminders']);
+    if (f.includes('color') && e.color_id) out.push(['Colour', (GCOLOURS.find((c) => c[0] === e.color_id) || [])[1], 'data-ev-colour']);
+    if (f.includes('busy') && e.busy === false) out.push(['Show as', 'Free', 'data-ev-busy']);
+    const sz = e.live.time_zone, ez = e.live.end_time_zone || sz;
+    if (f.includes('end_time_zone') && !e.allDay && sz && (sz !== TZ || ez !== sz)) out.push(['Time zone', ez !== sz ? `${zoneName(sz)} → ${zoneName(ez)}` : zoneName(sz), 'data-ev-zone']);
+    if (f.includes('visibility') && e.visibility && e.visibility !== 'default') out.push(['Visibility', e.visibility === 'private' ? 'Private' : 'Public', 'data-ev-visibility']);
+    return out.map(([k, v, a]) => `<div class="row" ${a}><span class="k">${k}</span><span class="v">${esc(v)}</span></div>`).join('');
+  }
+  const DETAIL_FIELD = `<div data-details>
+        <div class="field" data-meet-field>Video call<label class="check"><input type="checkbox" name="meet"> Add Google Meet</label><p class="note" data-meet-has hidden>This event has a Google Meet link.</p></div>
+        <div class="field" data-rem-field>Reminders<ul class="wc-glist" data-rem-list></ul><p class="note" data-rem-none></p>
+          <select name="remAdd" aria-label="Add a reminder"><option value="">Add a reminder…</option>${REM_PRESETS.map((m) => `<option value="${m}">${remText(m)}</option>`).join('')}<option value="off">No reminders</option><option value="default">Calendar’s usual reminders</option></select></div>
+        <div class="field" data-colour-field>Colour<div class="wc-swatches" role="radiogroup" aria-label="Colour">${[['', 'Calendar colour', '']].concat(GCOLOURS).map(([id, name, v]) => `<label class="wc-sw" title="${name}"><input type="radio" name="colour" value="${id}" aria-label="${name}"><i${v ? ` style="background:${v}"` : ' class="cal"'}></i></label>`).join('')}</div></div>
+        <div class="two wc-even" data-zone-field><label class="field">Starts in<select name="zone"></select></label><label class="field">Ends in<select name="endZone"></select></label></div>
+        <div class="two wc-even"><label class="field" data-busy-field>Show as<select name="busy"><option value="1">Busy</option><option value="0">Free</option></select></label>
+          <label class="field" data-vis-field>Visibility<select name="visibility"><option value="default">Default</option><option value="public">Public</option><option value="private">Private</option></select></label></div>
+      </div>`;
+  function detailsForm(f, src, e) {
+    f.rem = { list: Array.isArray(src?.reminders) ? [...src.reminders] : null, touched: !e && !!src && Array.isArray(src.reminders) };
+    const draw = () => {
+      const ul = f.querySelector('[data-rem-list]'), none = f.querySelector('[data-rem-none]');
+      ul.innerHTML = (f.rem.list || []).map((m) => `<li class="wc-gchip"><span>${remText(m)}</span><button type="button" data-rem-remove="${m}" aria-label="Remove ${remText(m)}">✕</button></li>`).join('');
+      none.textContent = f.rem.list === null ? 'Your calendar’s usual reminders.' : f.rem.list.length ? '' : 'No reminders for this event.';
+      none.hidden = !none.textContent;
+    };
+    f.remAdd.addEventListener('change', () => {
+      const v = f.remAdd.value; f.remAdd.value = ''; if (!v) return;
+      f.rem.touched = true;
+      if (v === 'off') f.rem.list = [];
+      else if (v === 'default') f.rem.list = null;
+      else if ((f.rem.list || []).length >= 5) say('An event can have up to 5 reminders.');
+      else f.rem.list = [...new Set([...(f.rem.list || []), +v])].sort((a, b) => a - b);
+      draw();
+    });
+    f.querySelector('[data-rem-list]').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-rem-remove]'); if (!b) return;
+      f.rem.touched = true; f.rem.list = f.rem.list.filter((m) => m !== +b.dataset.remRemove); draw();
+    });
+    draw();
+    const colour = src?.color_id || '';
+    for (const r of f.querySelectorAll('[name=colour]')) r.checked = r.value === colour;
+    f.busy.value = src?.busy === false ? '0' : '1';
+    f.visibility.value = src?.visibility || 'default';
+    // Zones: an event's own, else the box's. The form's times are wall times in these zones.
+    const sz = (!src?.allDay && src?.live?.time_zone) || TZ, ez = (!src?.allDay && (src?.live?.end_time_zone || src?.live?.time_zone)) || TZ;
+    f.zone.innerHTML = zoneOpts(sz); f.endZone.innerHTML = zoneOpts(ez);
+    // The zone pickers sit right under Starts / Ends, the times they belong to.
+    const zf = f.querySelector('[data-zone-field]'), endsRow = f.endDay.closest('.two'), tzNote = f.querySelector('[data-tz-note]');
+    endsRow.after(zf);
+    // openForm wrote the times in the box's zone. Whenever the pickers show or hide, the same moments are rewritten in
+    // the zones the form now uses; picking another zone keeps the typed times (they are then in that zone).
+    f.curZones = [TZ, TZ];
+    const rezone = () => {
+      const want = zf.hidden ? [TZ, TZ] : [f.zone.value || TZ, f.endZone.value || TZ];
+      if (want[0] === f.curZones[0] && want[1] === f.curZones[1]) return;
+      if (!f.allDay.checked && f.day.value && f.endDay.value && f.start.value && f.end.value) {
+        const a = wallIn(instantOf(f.day.value, f.start.value, f.curZones[0]), want[0]), b = wallIn(instantOf(f.endDay.value, f.end.value, f.curZones[1]), want[1]);
+        f.day.value = a.day; f.start.value = hhmm(a.mins); f.endDay.value = b.day; f.end.value = hhmm(b.mins);
+      }
+      f.curZones = want;
+    };
+    f.zone.addEventListener('change', () => { f.curZones = [f.zone.value, f.curZones[1]]; });
+    f.endZone.addEventListener('change', () => { f.curZones = [f.curZones[0], f.endZone.value]; });
+    const has = !!(e && e.meet);
+    f.querySelector('[data-meet-has]').hidden = !has; f.meet.closest('label').hidden = has;
+    const sync = () => {
+      const feats = calFeatures(f.cal ? f.cal.value : e?.cal);
+      zf.hidden = !feats.includes('end_time_zone') || f.allDay.checked;
+      if (tzNote) tzNote.hidden = !zf.hidden;
+      rezone();
+      for (const [sel, feat] of [['[data-meet-field]', 'meet'], ['[data-rem-field]', 'reminders'], ['[data-colour-field]', 'color'], ['[data-busy-field]', 'busy'], ['[data-vis-field]', 'visibility']]) f.querySelector(sel).hidden = !feats.includes(feat);
+      f.querySelector('[data-details]').hidden = !feats.length;
+    };
+    f.cal?.addEventListener('change', sync); f.allDay.addEventListener('change', sync); sync();
+  }
+  // The start and end zones the form's times are in, when the zone control is showing.
+  const formZones = (f) => (f.curZones ? [...f.curZones] : [TZ, TZ]);
+  // Only what the owner changed (an edit) or set away from the usual (a new event) is sent.
+  function detailBody(f, e) {
+    if (!f.rem) return {};
+    const feats = calFeatures(e ? e.cal : f.cal.value), out = {};
+    const colour = f.querySelector('[name=colour]:checked')?.value ?? '';
+    if (feats.includes('color') && colour !== (e?.color_id || '')) out.color = colour;
+    const busy = f.busy.value === '1';
+    if (feats.includes('busy') && busy !== (e ? e.busy !== false : true)) out.busy = busy;
+    if (feats.includes('visibility') && f.visibility.value !== (e?.visibility || 'default')) out.visibility = f.visibility.value;
+    if (feats.includes('reminders') && f.rem.touched) out.reminders = f.rem.list === null ? 'default' : f.rem.list;
+    if (feats.includes('meet') && f.meet.checked && !f.meet.closest('label').hidden) out.add_meet = true;
+    return out;
+  }
   function duplicate(btn) {
     const e = evById(btn.dataset.dup); if (!e) return;
     openForm(null, { dup: e });
@@ -710,8 +840,9 @@
         <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
         ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
         <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
+        ${fullEdit() && (!e || !e.live?.local) ? DETAIL_FIELD : ''}
         ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
-        <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. Times are ${esc(TZ)}.</p>
+        <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. <span data-tz-note>Times are ${esc(TZ)}.</span></p>
         <div class="live-acts"><div class="msg" data-c-msg role="status"></div><button class="btn primary" type="submit">${e ? 'Save' : 'Add event'}</button></div>
       </form>`;
     const f = $('[data-form]');
@@ -721,6 +852,7 @@
     const syncRep = () => { if (repF && f.cal) repF.hidden = !(cals.find((c) => c.id === f.cal.value) || {}).local; };
     f.cal?.addEventListener('change', syncRep); syncRep();
     if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
+    if (f.querySelector('[data-details]')) detailsForm(f, src, e);
     f.day.addEventListener('change', () => { if (f.endDay.value < f.day.value) f.endDay.value = f.day.value; });
     f.addEventListener('submit', (ev) => { ev.preventDefault(); save(f, e); });
     showSheet();
@@ -735,8 +867,10 @@
     const body = { title, location: f.location.value.trim(), description: f.description.value };
     if (all) { body.start = f.day.value; body.end = addDays(f.endDay.value < f.day.value ? f.day.value : f.endDay.value, 1); }
     else {
-      body.start = `${f.day.value}T${f.start.value || '09:00'}`; body.end = `${f.endDay.value}T${f.end.value || '10:00'}`; body.time_zone = TZ;
-      if (body.end <= body.start) return say('The event ends before it starts.');
+      const [sz, ez] = formZones(f);
+      body.start = `${f.day.value}T${f.start.value || '09:00'}`; body.end = `${f.endDay.value}T${f.end.value || '10:00'}`; body.time_zone = sz;
+      if (ez !== sz) body.end_time_zone = ez;
+      else if (body.end <= body.start) return say('The event ends before it starts.');
     }
     const local = e ? !!e.live?.local : !!(liveCals().find((c) => c.id === f.cal.value) || {}).local;
     if (local && f.repeat) {
@@ -750,6 +884,7 @@
         if (which === 'all') body.scope = 'series'; else delete body.repeat;
       }
     }
+    Object.assign(body, detailBody(f, e));
     if (f.guests) {
       // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
       // own row stays on the event.
@@ -926,7 +1061,7 @@
     if (wholeWeeks()) await loadPrefs();
     placeChrome();
     // The arrows follow the switches even before the events arrive (issue 89: opening straight into Week kept « ‹ › »).
-    if (was !== JSON.stringify(switches) || wasPref !== weekPref) { applyMode(); if (doc) renderView(); }
+    if (was !== JSON.stringify(switches) || wasPref !== weekPref) { applyMode(); if (doc) { skinColours(); renderView(); } }
   }
   async function loadPrefs() {
     try {
@@ -1555,9 +1690,11 @@
     const same = t.allDay ? t.n === 0 : wallMins(wallOf(d.e.start), t.s) === 0 && wallMins(wallOf(d.e.end), t.e) === 0;
     if (same) return renderTime();
     if (d.ghost) d.ghost.classList.add('saving');
-    const next = t.allDay ? { start: t.start, end: t.end } : { start: wallStr(t.s), end: wallStr(t.e), time_zone: TZ };
+    // An end kept in its own zone (issue 111, a flight) would read the new wall time in that zone: say it is the box's.
+    const endZ = !d.e.allDay && d.e.live?.end_time_zone && d.e.live.end_time_zone !== TZ && calFeatures(d.e.cal).includes('end_time_zone') ? { end_time_zone: TZ } : {};
+    const next = t.allDay ? { start: t.start, end: t.end } : { start: wallStr(t.s), end: wallStr(t.e), time_zone: TZ, ...endZ };
     const prev = d.e.allDay ? { start: d.e.start.slice(0, 10), end: d.e.end.slice(0, 10) }
-      : { start: wallStr(wallOf(d.e.start)), end: wallStr(wallOf(d.e.end)), time_zone: TZ };
+      : { start: wallStr(wallOf(d.e.start)), end: wallStr(wallOf(d.e.end)), time_zone: TZ, ...endZ };
     // Every repeat moves by the same minutes (issue 33): only a timed event that stays on its own day, because the
     // repeat rule (e.g. every Monday) is not rewritten.
     const shift = t.allDay ? (d.e.live.local ? { start: t.n * 1440, end: t.n * 1440, sameDay: true } : null)

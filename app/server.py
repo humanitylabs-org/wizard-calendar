@@ -76,7 +76,8 @@ SWITCHES = [
      'description': 'Week view has just \u2039 and \u203a, each moving a whole week (no one-day steps), and weeks start on Sunday in Week and Month, like Google Calendar. Pick Monday in Settings > Week starts on.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
     {'id': 'full-editing', 'name': 'Edit like Google Calendar',
-     'description': 'More of what Google Calendar does: add and remove guests (Send / Don\'t send on Google) and see each answer, Duplicate an event, '
+     'description': 'More of what Google Calendar does: add and remove guests (Send / Don\'t send on Google) and see each answer; '
+                    'on Google also Google Meet, an event\'s own reminders, colour, Busy / Free, visibility and start / end time zones; Duplicate an event, '
                     'search your events, and drag across empty time to add an event there. More parts follow on the same switch.',
      'default': False, 'reason': 'experimental', 'issues': ['humanitylabs-org/wizard-calendar#111']},
 ]

@@ -51,8 +51,13 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       if (shots) await page.screenshot({path: path.join(shots, 'before.png')});
       await page.locator('[data-edit]').click();
       assert.equal(await page.locator('[data-guests-field]').count(), 0, 'no Guests field while off');
+      assert.equal(await page.locator('[data-details]').count(), 0, 'no Meet / reminders / colour / busy / visibility while off');
       await page.locator('[data-close]').click();
-      checks.push('switch off: no Search, no Duplicate, no Guests field, guests stay one line');
+      // The trip's own colour (Tomato) is not used while off: it keeps its calendar's colour.
+      await page.goto(`${OFF}/?x=1#event=${encodeURIComponent(G(3))}&day=2026-11-06`); await ready(page);
+      await page.waitForSelector('[data-sheet]:not([hidden]) h2');
+      assert.equal(await page.locator('[data-ev-colour], [data-ev-busy], [data-ev-visibility]').count(), 0, 'no detail rows while off');
+      checks.push('switch off: no Search, no Duplicate, no Guests field, no event details, guests stay one line');
       await c.close();
     }
 
@@ -135,6 +140,78 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       await page.fill('[data-form] [name=title]', 'Standup MS'); await page.locator('[data-form] [type=submit]').click(); await closed(page);
       assert.equal(sent.at(-1)[1].title, 'Standup MS'); assert.equal('send_updates' in sent.at(-1)[1], false);
       checks.push(`${name}: a Microsoft event says guests always get mail and saves without asking`);
+
+      // Event details (contract 1.9): the trip shows its colour, Free and Private on its sheet and in the grid.
+      await openAt(page, `event=${encodeURIComponent(G(3))}&day=2026-11-06`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-ev-colour]');
+      assert.equal((await page.locator('[data-ev-colour] .v').textContent()).trim(), 'Tomato');
+      assert.equal((await page.locator('[data-ev-busy] .v').textContent()).trim(), 'Free');
+      assert.equal((await page.locator('[data-ev-visibility] .v').textContent()).trim(), 'Private');
+      assert.match(await page.locator(`[data-ev="${G(3)}"]`).first().getAttribute('style'), /var\(--red\)/, 'the event is drawn in its own colour');
+      assert.doesNotMatch(await page.locator('[data-sheet] .chip i').getAttribute('style'), /var\(--red\)/, 'the Calendar row keeps the calendar\'s colour');
+      if (shots && name === 'phone') await page.screenshot({path: path.join(shots, 'details-sheet.png')});
+      // Edit Standup: add Meet, 30 minutes + 1 day reminders, Banana, Free, Private; Save asks about the guests.
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-details]');
+      for (const sel of ['[data-meet-field]', '[data-rem-field]', '[data-colour-field]', '[data-busy-field]', '[data-vis-field]']) assert.ok(await page.locator(sel).isVisible(), sel);
+      assert.match(await page.locator('[data-rem-none]').textContent(), /usual reminders/);
+      await page.locator('[data-form] [name=meet]').check();
+      await page.selectOption('[data-form] [name=remAdd]', '1440'); await page.selectOption('[data-form] [name=remAdd]', '30');
+      assert.deepEqual(await page.locator('[data-rem-list] span').allInnerTexts(), ['30 minutes before', '1 day before']);
+      await page.locator('[data-form] .wc-sw[title="Banana"]').click();
+      await page.selectOption('[data-form] [name=busy]', '0'); await page.selectOption('[data-form] [name=visibility]', 'private');
+      if (shots && name === 'phone') { await page.locator('[data-details]').scrollIntoViewIfNeeded(); await page.screenshot({path: path.join(shots, 'details-form.png')}); }
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'none'); await closed(page);
+      const det = sent.at(-1)[1];
+      assert.deepEqual({color: det.color, busy: det.busy, visibility: det.visibility, reminders: det.reminders, add_meet: det.add_meet, send: det.send_updates},
+        {color: '5', busy: false, visibility: 'private', reminders: [30, 1440], add_meet: true, send: 'none'});
+      assert.equal('attendees' in det, false, 'guests untouched');
+      // Reminders off for one event; nothing else changed is sent.
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-details]');
+      await page.selectOption('[data-form] [name=remAdd]', 'off');
+      assert.match(await page.locator('[data-rem-none]').textContent(), /No reminders/);
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'all'); await closed(page);
+      const off = sent.at(-1)[1];
+      assert.deepEqual(off.reminders, []);
+      for (const k of ['color', 'busy', 'visibility', 'add_meet']) assert.equal(k in off, false, `${k} not sent when unchanged`);
+      // Outlook lists none of these: no detail controls on a Microsoft event.
+      await openAt(page, `event=${encodeURIComponent(M(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-guests-field]');
+      assert.equal(await page.locator('[data-details]').isVisible(), false, 'Outlook: no detail controls');
+      await page.locator('[data-close]').click();
+      // Time zones (part 12): a flight from Bangkok that lands in Tokyo keeps both zones; its times show in them.
+      await openAt(page, `event=${encodeURIComponent(G(4))}&day=2026-11-12`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-ev-zone]');
+      assert.equal((await page.locator('[data-ev-zone] .v').textContent()).trim(), 'Asia/Bangkok → Asia/Tokyo');
+      await page.locator('[data-edit]').click(); await page.waitForSelector('[data-details]');
+      assert.ok(await page.locator('[data-zone-field]').isVisible(), 'zone pickers on Google');
+      assert.deepEqual([await page.inputValue('[name=zone]'), await page.inputValue('[name=endZone]')], ['Asia/Bangkok', 'Asia/Tokyo']);
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30'], 'times in each zone');
+      if (shots && name === 'phone') { await page.locator('[data-zone-field]').scrollIntoViewIfNeeded(); await page.screenshot({path: path.join(shots, 'zones-form.png')}); }
+      await page.fill('[data-form] [name=end]', '18:00');
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      const fl = sent.at(-1)[1];
+      assert.deepEqual([fl.start, fl.end, fl.time_zone, fl.end_time_zone], ['2026-11-12T10:00', '2026-11-12T18:00', 'Asia/Bangkok', 'Asia/Tokyo']);
+      // Duplicate the flight onto Outlook (no zone pickers there): the same moments, shown and sent in the box's zone.
+      await openAt(page, `event=${encodeURIComponent(G(4))}&day=2026-11-12`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-dup]'); await page.locator('[data-dup]').click();
+      await page.waitForSelector('[data-details]');
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30']);
+      await page.selectOption('[data-form] [name=cal]', 'live:microsoft:me@outlook.com');
+      assert.equal(await page.locator('[data-zone-field]').isVisible(), false);
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '15:30'], '17:30 Tokyo is 15:30 Bangkok');
+      await page.selectOption('[data-form] [name=cal]', 'live:google:me@gmail.com');
+      assert.deepEqual([await page.inputValue('[name=start]'), await page.inputValue('[name=end]')], ['10:00', '17:30'], 'back on Google: Tokyo again');
+      await page.selectOption('[data-form] [name=cal]', 'live:microsoft:me@outlook.com');
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      const dupMs = sent.at(-1)[1];
+      assert.deepEqual([dupMs.start, dupMs.end, dupMs.time_zone, 'end_time_zone' in dupMs], ['2026-11-12T10:00', '2026-11-12T15:30', 'Asia/Bangkok', false]);
+      checks.push(`${name}: a Bangkok to Tokyo flight shows both zones, its times in each, and saves both; duplicated onto Outlook it keeps the same moments in the box's zone`);
+      checks.push(`${name}: event colour / Free / Private on the sheet; Edit sets Meet, reminders (30 min + 1 day, or none), colour, Free and Private and sends only what changed; none on Outlook`);
 
       // Search: a guest's name finds the event; tapping the hit opens it.
       await page.locator('[data-search]').click();
