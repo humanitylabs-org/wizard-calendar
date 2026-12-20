@@ -508,12 +508,12 @@
       <div class="row"><span class="k">Calendar</span><span class="v chip"><i style="background:${esc(e.color)}"></i>${esc(cal?.name || '')}</span></div>
       ${e.location ? `<div class="row"><span class="k">Where</span><span class="v">${whereHtml(e.location)}</span></div>` : ''}
       ${e.attendees ? `<div class="row"><span class="k">Guests</span><span class="v">${e.attendees}</span></div>` : ''}
-      ${e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
+      ${fullEdit() && guestRows(e) ? `<div class="row" data-guest-answers><span class="k">Guests</span><span class="v">${guestRows(e)}</span></div>` : e.guests ? `<div class="row"><span class="k">Guests</span><span class="v">${esc(e.guests)}</span></div>` : ''}
       ${desc ? `<div class="row"><span class="k">Notes</span><span class="v">${desc}</span></div>` : ''}
       ${e.live?.local && e.live.repeat !== 'none' ? `<div class="row" data-repeats><span class="k">Repeats</span><span class="v">${esc(REPEAT_TEXT[e.live.repeat] || 'Yes')}</span></div>` : ''}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">Join Meet</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
-      ${e.live ? liveActions(e) : readOnlyNote(cal)}<div class="msg" data-c-msg role="status"></div>`;
+      ${e.live ? liveActions(e) : readOnlyNote(cal)}${fullEdit() && liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
   }
@@ -584,29 +584,106 @@
     try { await livePost('api/live/delete', { ...target(e), ...(which === 'all' ? { scope: 'series' } : {}) }); closeSheet(); toast(which === 'all' ? 'Every repeat deleted' : 'Event deleted'); await load(false); }
     catch (err) { btn.disabled = false; if (sheetOpen) say(err.message); else toast(err.message); }
   }
+  // ---- Edit like Google Calendar (issue 111, switch full-editing): guests, Duplicate, Search, drag across empty time ----
+  const fullEdit = () => switchOn('full-editing');
+  const GUEST_ANSWER = { accepted: 'Going', tentative: 'Maybe', declined: 'Not going', none: 'No answer yet' };
+  function guestRows(e) {
+    const people = (e.people || []).filter((p) => p.email);
+    if (!people.length) return '';
+    return `<ul class="wc-guests">${people.map((p) => `<li data-guest="${esc(p.email)}"><span class="wc-gn">${esc(p.name || p.email)}${p.self ? ' (you)' : ''}${p.organizer ? ' · organiser' : ''}</span><span class="wc-ga wc-a-${esc(p.response)}">${GUEST_ANSWER[p.response] || GUEST_ANSWER.none}</span></li>`).join('')}</ul>`;
+  }
+  const GUEST_FIELD = `<div class="field" data-guests-field>Guests<ul class="wc-glist" data-guest-list></ul>
+          <div class="wc-gadd"><input type="email" name="guest" placeholder="Add a guest’s email" autocomplete="off" aria-label="Add a guest’s email"><button type="button" class="btn" data-guest-add>Add</button></div></div>`;
+  const GUEST_EMAIL = /^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/;
+  function drawGuests(f) {
+    const ul = f.querySelector('[data-guest-list]');
+    ul.innerHTML = f.guests.list.map((g) => `<li class="wc-gchip"><span>${esc(g)}</span><button type="button" data-guest-remove="${esc(g)}" aria-label="Remove ${esc(g)}">✕</button></li>`).join('');
+  }
+  function addGuest(f) {
+    const raw = f.guest.value.split(/[\s,;]+/).filter(Boolean);
+    if (!raw.length) return true;
+    const bad = raw.find((x) => !GUEST_EMAIL.test(x));
+    if (bad) { say(`“${bad}” isn’t an email address.`); return false; }
+    for (const x of raw) if (!f.guests.list.some((g) => g.toLowerCase() === x.toLowerCase())) f.guests.list.push(x);
+    if (f.guests.list.length > 49) { f.guests.list.length = 49; say('An event here can have up to 49 guests.'); }
+    f.guest.value = ''; drawGuests(f); return true;
+  }
+  function guestsForm(f, src, cals) {
+    f.guests = { list: (src?.people || []).filter((p) => !p.self).map((p) => p.email) };
+    drawGuests(f);
+    f.querySelector('[data-guest-add]').addEventListener('click', () => { addGuest(f); f.guest.focus(); });
+    f.guest.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); addGuest(f); } });
+    f.querySelector('[data-guest-list]').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-guest-remove]'); if (!b) return;
+      f.guests.list = f.guests.list.filter((g) => g !== b.dataset.guestRemove); drawGuests(f);
+    });
+    // This Wizard's own calendar keeps no guests: the field shows only for Google and Microsoft calendars.
+    const field = f.querySelector('[data-guests-field]');
+    const syncG = () => { if (f.cal) field.hidden = !!(cals.find((c) => c.id === f.cal.value) || {}).local; };
+    f.cal?.addEventListener('change', syncG); syncG();
+  }
+  function duplicate(btn) {
+    const e = evById(btn.dataset.dup); if (!e) return;
+    openForm(null, { dup: e });
+  }
+  // Search (GET api/search): every word in the title, place, notes or guests, half a year back and forward.
+  let searchSeq = 0;
+  function openSearch() {
+    const box = document.createElement('div'); box.className = 'wc-search';
+    box.innerHTML = '<input type="search" data-search-q placeholder="Search events" aria-label="Search events" autocomplete="off" enterkeyhint="search"><ul class="wc-results" data-search-results></ul><p class="note" data-search-note>Finds events by title, place, notes or guest, six months back and forward.</p>';
+    sheetPage('Search', [box]);
+    const q = box.querySelector('[data-search-q]');
+    let timer = null;
+    q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => runSearch(box, q.value), 250); });
+    q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(timer); runSearch(box, q.value); } });
+    setTimeout(() => q.focus(), 60);
+  }
+  async function runSearch(box, text) {
+    const seq = ++searchSeq, ul = box.querySelector('[data-search-results]'), note = box.querySelector('[data-search-note]');
+    if (!text.trim()) { ul.innerHTML = ''; note.textContent = 'Finds events by title, place, notes or guest, six months back and forward.'; return; }
+    note.textContent = 'Searching…';
+    try {
+      const r = await fetch(new URL('api/search', location.href).pathname + '?q=' + encodeURIComponent(text.slice(0, 200)), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Request': 'calendar' } });
+      const d = await r.json().catch(() => ({}));
+      if (seq !== searchSeq) return;
+      if (!r.ok) throw new Error(d.error || `Search failed (${r.status})`);
+      const colour = (id) => ((doc?.calendars || []).find((c) => c.id === id) || {}).color || 'var(--accent)';
+      ul.innerHTML = (d.events || []).map((e) => `<li><button class="wc-hit" data-hit="${esc(e.id)}" data-hit-day="${esc(e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start)))}"><i style="background:${esc(colour(e.cal))}"></i><span class="wc-ht"><b>${esc(e.title)}</b><small>${esc(evWhen(e))}${e.location ? ' · ' + esc(e.location) : ''}</small></span></button></li>`).join('');
+      note.textContent = d.events?.length ? (d.events.length >= 50 ? 'The first 50 matches.' : '') : 'No events match.';
+    } catch (err) { if (seq === searchSeq) note.textContent = err.message; }
+  }
+  async function openHit(btn) {
+    const day = btn.dataset.hitDay, id = btn.dataset.hit;
+    closeSheet();
+    if (mode === 'month') select(day, false);
+    await openLink({ day, ev: id });
+  }
   const pad = (n) => String(n).padStart(2, '0');
   const hhmm = (mins) => `${pad(Math.floor(mins / 60) % 24)}:${pad(mins % 60)}`;
   function openForm(e, preset) {
     const cals = liveCals(); if (!cals.length) return writableHelp();
-    const all = e ? e.allDay : !!preset?.allDay;
-    const day = e ? (e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start))) : (preset?.day || sel || todayKey());
-    const endDay = e ? (e.allDay ? addDays(e.end.slice(0, 10), -1) : dayKey(new Date(new Date(e.end) - 1))) : day;
-    const sm = e && !e.allDay ? hm(e.start) : (preset?.mins ?? Math.min(23 * 60, Math.ceil((nowMins() + 1) / 30) * 30));
-    const em = e && !e.allDay ? hm(e.end) : Math.min(sm + 60, 23 * 60 + 59);
-    const opts = cals.map((c) => `<option value="${esc(c.id)}"${e && e.cal === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+    // Duplicate (issue 111): a New event form filled from another event (src); e is only the event being edited.
+    const src = e || preset?.dup || null;
+    const all = src ? src.allDay : !!preset?.allDay;
+    const day = src ? (src.allDay ? src.start.slice(0, 10) : dayKey(new Date(src.start))) : (preset?.day || sel || todayKey());
+    const endDay = src ? (src.allDay ? addDays(src.end.slice(0, 10), -1) : dayKey(new Date(new Date(src.end) - 1))) : day;
+    const sm = src && !src.allDay ? hm(src.start) : (preset?.mins ?? Math.min(23 * 60, Math.ceil((nowMins() + 1) / 30) * 30));
+    const em = src && !src.allDay ? hm(src.end) : (preset?.endMins ?? Math.min(sm + 60, 23 * 60 + 59));
+    const opts = cals.map((c) => `<option value="${esc(c.id)}"${src && src.cal === c.id ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
     // Repeat: only on this Wizard's calendar (issue 58); Google and Microsoft repeats are set in their own apps.
-    const rep0 = e?.live?.local ? e.live.repeat : 'none';
+    const rep0 = src?.live?.local && !(preset?.dup && src.live.repeat === 'custom') ? src.live.repeat : 'none';
     const repeatSel = `<label class="field" data-repeat-field>Repeat<select name="repeat">${Object.entries(REPEAT_TEXT).filter(([k]) => k !== 'custom' || rep0 === 'custom').map(([k, t]) => `<option value="${k}"${k === rep0 ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
     const hasLocal = cals.some((c) => c.local);
-    $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>${e ? 'Edit event' : 'New event'}</h2>
+    $('[data-sheet]').innerHTML = `<div class="sh-top"><span class="grab"></span><button class="x" data-close aria-label="Close">✕</button></div><h2>${e ? 'Edit event' : preset?.dup ? 'Duplicate event' : 'New event'}</h2>
       <form class="ev-form" data-form novalidate>
-        <label class="field">Title<input type="text" name="title" maxlength="300" required value="${esc(e?.title || '')}" autocomplete="off"></label>
+        <label class="field">Title<input type="text" name="title" maxlength="300" required value="${esc(src?.title || '')}" autocomplete="off"></label>
         <label class="check"><input type="checkbox" name="allDay"${all ? ' checked' : ''}> All day</label>
         <div class="two"><label class="field">Starts<input type="date" name="day" value="${day}" required></label><label class="field t">Time<input type="time" name="start" value="${hhmm(sm)}" step="300"></label></div>
         <div class="two"><label class="field">Ends<input type="date" name="endDay" value="${endDay}" required></label><label class="field t">Time<input type="time" name="end" value="${hhmm(em)}" step="300"></label></div>
         ${hasLocal && (!e || e.live?.local) ? repeatSel : ''}
-        <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(e?.location || '')}" autocomplete="off"></label>
-        <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(e?.description || '')}</textarea></label>
+        <label class="field">Where<input type="text" name="location" maxlength="300" value="${esc(src?.location || '')}" autocomplete="off"></label>
+        ${fullEdit() && (!e || !e.live?.local) ? GUEST_FIELD : ''}
+        <label class="field">Notes<textarea name="description" rows="3" maxlength="4000">${esc(src?.description || '')}</textarea></label>
         ${e ? '' : `<label class="field">Calendar<select name="cal">${opts}</select></label>`}
         <p class="note">${e ? 'Saved to' : 'Adds the event to'} your ${e ? esc((cals.find((c) => c.id === e.cal) || {}).name || 'calendar') : 'chosen calendar'}. Times are ${esc(TZ)}.</p>
         <div class="live-acts"><div class="msg" data-c-msg role="status"></div><button class="btn primary" type="submit">${e ? 'Save' : 'Add event'}</button></div>
@@ -617,6 +694,7 @@
     const repF = f.querySelector('[data-repeat-field]');
     const syncRep = () => { if (repF && f.cal) repF.hidden = !(cals.find((c) => c.id === f.cal.value) || {}).local; };
     f.cal?.addEventListener('change', syncRep); syncRep();
+    if (f.querySelector('[data-guests-field]')) guestsForm(f, src, cals);
     f.day.addEventListener('change', () => { if (f.endDay.value < f.day.value) f.endDay.value = f.day.value; });
     f.addEventListener('submit', (ev) => { ev.preventDefault(); save(f, e); });
     showSheet();
@@ -645,6 +723,14 @@
         if (!which) return;
         if (which === 'all') body.scope = 'series'; else delete body.repeat;
       }
+    }
+    if (f.guests) {
+      // Guests (issue 111): sent on a new event when there are any, on an edit only when the list changed. The owner's
+      // own row stays on the event.
+      if (f.guest.value.trim() && !addGuest(f)) return;
+      const list = f.guests.list, keep = (e?.people || []).filter((p) => p.self).map((p) => p.email);
+      const was = (e?.people || []).filter((p) => !p.self).map((p) => p.email.toLowerCase()).sort().join(',');
+      if (e ? list.map((x) => x.toLowerCase()).sort().join(',') !== was : list.length) body.attendees = [...keep, ...list];
     }
     const btn = f.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
     try {
@@ -790,6 +876,7 @@
   // Compact top bar (issue 20): the status line joins the header row, and on wide windows so does the view switcher.
   function placeChrome() {
     const compact = switchOn('compact-header');
+    $('[data-search]').hidden = !fullEdit();
     document.documentElement.toggleAttribute('data-compact-header', compact);
     if (compact) barEl.insertBefore(statusEl, barGrow); else if (statusEl.parentNode === barEl) statusHome.before(statusEl);
     if (tabsEl) { if (compact && wideBar.matches) barEl.insertBefore(tabsEl, barGrow); else if (tabsEl.parentNode === barEl) { if (tabsHome) tabsHome.before(tabsEl); else $('.app').append(tabsEl); } }
@@ -1065,6 +1152,9 @@
     if (t.dataset.fix) return WizardApp.nav?.openApp ? WizardApp.nav.openApp(`wizard-${t.dataset.fix}`) : connect(t.dataset.fix);
     if (t.matches('[data-new]')) return openForm(null, { day: sel });
     if (t.dataset.rsvp) return rsvp(t);
+    if (t.dataset.dup) return duplicate(t);
+    if (t.matches('[data-search]')) return openSearch();
+    if (t.dataset.hit) return openHit(t);
     if (t.dataset.edit) { const e = evById(t.dataset.edit); return e && openForm(e); }
     if (t.dataset.del) return del(t);
     if (t.dataset.removeSource) return removeSource(t);
@@ -1534,6 +1624,69 @@
     d.unlisten = () => { for (const [t, f2] of [['touchmove', move], ['touchend', end], ['touchcancel', end]]) node.removeEventListener(t, f2); };
     d.timer = setTimeout(() => { if (drag === d && !d.on) begin(); }, HOLD_MS);
   }
+  // Drag across empty time (issue 111, switch full-editing): a mouse drag, or a finger held then dragged, over empty
+  // time in Day / 3 Day / Week marks a span and opens New event set to it. A plain tap still adds an event at that spot.
+  let pick = null;
+  const pickAt = (col, y) => Math.max(0, Math.min(1440, (y - col.getBoundingClientRect().top) / HOUR * 60));
+  function pickStart(target, y, touch) {
+    if (!fullEdit() || mode === 'month' || sheetOpen || drag || pick) return null;
+    const col = target.closest?.('.col'); if (!col || target.closest('.blk, button')) return null;
+    return (pick = { col, y0: y, y, touch, on: false });
+  }
+  function pickSpan(p) {
+    const a = pickAt(p.col, Math.min(p.y0, p.y)), b = pickAt(p.col, Math.max(p.y0, p.y));
+    const s = Math.min(1425, Math.floor(a / 15) * 15);
+    return [s, Math.min(1439, Math.max(s + 15, Math.ceil(b / 15) * 15))];
+  }
+  function pickShow(p) {
+    if (!p.on) {
+      p.on = true; dragBusy = true;
+      p.ghost = document.createElement('div'); p.ghost.className = 'blk ghost wc-pick'; p.ghost.setAttribute('aria-hidden', 'true');
+      p.ghost.style.setProperty('--c', 'var(--accent)'); p.col.append(p.ghost);
+      if (p.touch) { try { navigator.vibrate?.(10); } catch { /* no haptics */ } }
+    }
+    const [s, e] = pickSpan(p);
+    p.ghost.style.top = `${s / 60 * HOUR}px`; p.ghost.style.height = `${Math.max(MIN_BLK, (e - s) / 60 * HOUR) - 1}px`;
+    p.ghost.innerHTML = `<b>New event</b><span>${hhmm(s)}–${hhmm(e)}</span>`;
+  }
+  function pickEnd(open) {
+    const p = pick; if (!p) return; pick = null; clearTimeout(p.timer); p.unlisten?.();
+    if (!p.on) return;
+    p.ghost.remove(); dragBusy = false;
+    eatClick = true; setTimeout(() => { eatClick = false; }, 60);
+    if (renderLater) { renderLater = false; renderTime(); }
+    if (open) { const [s, e] = pickSpan(p); openForm(null, { day: p.col.dataset.col, mins: s, endMins: e }); }
+  }
+  $('[data-tin]').addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0 || (ev.pointerType === 'touch' && HAS_TOUCH)) return;
+    if (pickStart(ev.target, ev.clientY, false)) pick.id = ev.pointerId;
+  });
+  document.addEventListener('pointermove', (ev) => {
+    if (!pick || pick.touch || ev.pointerId !== pick.id) return;
+    pick.y = ev.clientY;
+    if (pick.on || Math.abs(pick.y - pick.y0) > 6) { ev.preventDefault(); pickShow(pick); }
+  });
+  document.addEventListener('pointerup', (ev) => { if (pick && !pick.touch && ev.pointerId === pick.id) pickEnd(true); });
+  document.addEventListener('pointercancel', (ev) => { if (pick && !pick.touch && ev.pointerId === pick.id) pickEnd(false); });
+  $('[data-tin]').addEventListener('touchstart', (ev) => {
+    if (ev.touches.length !== 1) return void pickEnd(false);
+    const f = ev.touches[0], p = pickStart(ev.target, f.clientY, true); if (!p) return;
+    const node = ev.target, x0 = f.clientX;
+    const move = (te) => {
+      const t = te.touches[0]; if (pick !== p || !t) return;
+      if (!p.on) { if (Math.hypot(t.clientX - x0, t.clientY - p.y0) > 10) pickEnd(false); return; } // scrolling, not marking
+      if (te.cancelable) te.preventDefault();
+      p.y = t.clientY; pickShow(p);
+    };
+    const end = (te) => { if (pick !== p) return; if (p.on) te.preventDefault(); pickEnd(te.type === 'touchend'); };
+    node.addEventListener('touchmove', move, { passive: false });
+    node.addEventListener('touchend', end, { passive: false });
+    node.addEventListener('touchcancel', end, { passive: false });
+    p.unlisten = () => { for (const [t, fn] of [['touchmove', move], ['touchend', end], ['touchcancel', end]]) node.removeEventListener(t, fn); };
+    p.timer = setTimeout(() => { if (pick === p && !p.on) pickShow(p); }, HOLD_MS);
+  }, { passive: true });
+  document.addEventListener('touchmove', (ev) => { if (pick?.on) ev.preventDefault(); }, { passive: false });
+
   for (const el of [$('[data-tin]'), $('[data-lanes]')]) {
     el.addEventListener('pointerdown', dragDown);
     el.addEventListener('touchstart', touchDown, { passive: true });

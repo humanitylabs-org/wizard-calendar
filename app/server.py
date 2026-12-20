@@ -17,7 +17,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import connected
@@ -75,6 +75,10 @@ SWITCHES = [
     {'id': 'google-week', 'name': 'Whole-week arrows, Sunday start',
      'description': 'Week view has just \u2039 and \u203a, each moving a whole week (no one-day steps), and weeks start on Sunday in Week and Month, like Google Calendar. Pick Monday in Settings > Week starts on.',
      'default': False, 'issues': ['humanitylabs-org/wizard-calendar#89']},
+    {'id': 'full-editing', 'name': 'Edit like Google Calendar',
+     'description': 'More of what Google Calendar does: add and remove guests and see each answer, Duplicate an event, '
+                    'search your events, and drag across empty time to add an event there. More parts follow on the same switch.',
+     'default': False, 'reason': 'experimental', 'issues': ['humanitylabs-org/wizard-calendar#111']},
 ]
 
 # Owner display preferences kept on the box (issue 89), so every device shows the same week. weekStart is read only
@@ -752,6 +756,31 @@ def page_window(today=None):
     return (first - dt.timedelta(days=21)).isoformat(), (first + dt.timedelta(days=70)).isoformat()
 
 
+SEARCH_DAYS = (-180, 185)  # the days around today a search reads (one read, under live.MAX_SPAN_DAYS)
+
+
+def search(q, today=None):
+    """The owner's events whose title, place, notes or guests hold every word of q (issue 111, switch full-editing):
+    upcoming first (soonest first), then past ones (latest first); at most 50."""
+    words = [w for w in str(q or '').lower().split() if w][:8]
+    if not words:
+        return {'q': '', 'events': []}
+    today = today or dt.datetime.now(ZoneInfo(TZ)).date()
+    first, last = (today + dt.timedelta(days=SEARCH_DAYS[0])).isoformat(), (today + dt.timedelta(days=SEARCH_DAYS[1])).isoformat()
+    found, seen = [], set()
+    for event in view(first, last, live.OWNER, suggest=False)['events']:
+        people = ' '.join(f"{p.get('name') or ''} {p.get('email') or ''}" for p in event.get('people') or [] if isinstance(p, dict))
+        hay = ' '.join(str(event.get(k) or '') for k in ('title', 'location', 'description', 'guests')).lower() + ' ' + people.lower()
+        if event['id'] in seen or not all(w in hay for w in words):
+            continue
+        seen.add(event['id'])
+        found.append({k: event.get(k) for k in ('id', 'cal', 'title', 'start', 'end', 'allDay', 'location')})
+    now = today.isoformat()
+    upcoming = sorted((e for e in found if str(e['end'] or e['start'])[:10] >= now), key=lambda e: e['start'])
+    past = sorted((e for e in found if str(e['end'] or e['start'])[:10] < now), key=lambda e: e['start'], reverse=True)
+    return {'q': ' '.join(words), 'events': (upcoming + past)[:50], 'from': first, 'to': last}
+
+
 def warm_reads():
     """Read the owner's opening window once at start, so the first open after an update answers at once (issue 108)."""
     try:
@@ -1015,6 +1044,18 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None,
                                          wait=not owner or fresh or query.get('wait') == '1'))
+            except live.LiveError as exc:
+                return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
+        if path == '/api/search':
+            if not self.owner():
+                return self.respond({'error': 'Only your own Calendar page can search.', 'code': 'owner_only'}, 403)
+            if not _saved_switches().get('full-editing'):
+                return self.respond({'error': 'Search is off.', 'code': 'switch_off'}, 404)
+            q = parse_qs(urlsplit(self.path).query).get('q', [''])[0]
+            if len(q) > 200:
+                return self.respond({'error': 'Search for fewer words.', 'code': 'invalid_query'}, 400)
+            try:
+                return self.respond(search(q))
             except live.LiveError as exc:
                 return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
         if path == '/api/live/suggestions':
