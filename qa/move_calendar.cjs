@@ -1,14 +1,13 @@
-/* Move an event to another calendar (issue 111 part 8, switch full-editing), at phone size and on a wide and a narrow
- * desktop window, with the Google fake's Trip (google-3: all-day, Free, Private, colour Tomato):
- * - On: Edit shows a Calendar picker; picking Outlook shows a note that the event moves; Save sends one api/live/move
- *   with the event's fields for Outlook (Free and Private, no colour: Outlook has none) and says where it went.
- *   A repeating event (Standup) and an invitation from someone else (Lunch) show no picker.
- * - Off: Edit of the Trip shows no Calendar picker, as before.
- * Run against two qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core): one with SWITCHES_ON=full-editing, one without:
- *   CALENDAR_ON_URL=<on> CALENDAR_OFF_URL=<off> [SHOTS_DIR=dir] node qa/move_calendar.cjs */
+/* Move an event to another calendar (issue 111 part 8, on for everyone), at phone size and on a wide and a narrow
+ * desktop window, with the Google fake's Trip (google-3: all-day, Free, Private, colour Tomato): Edit shows a
+ * Calendar picker; picking Outlook shows a note that the event moves; Save sends one api/live/move with the event's
+ * fields for Outlook (Free and Private, no colour: Outlook has none) and says where it went. A repeating event
+ * (Standup) and an invitation from someone else (Lunch) show no picker.
+ * Run against qa/live_fake.py (WIZARD_CORE_DIR=<wizard-ux>/web/core):
+ *   CALENDAR_ON_URL=<url> [SHOTS_DIR=dir] node qa/move_calendar.cjs */
 const {chromium} = require('playwright');
 const path = require('node:path'), assert = require('node:assert/strict');
-const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930', OFF = process.env.CALENDAR_OFF_URL || '';
+const ON = process.env.CALENDAR_ON_URL || 'http://127.0.0.1:18930';
 const shots = process.env.SHOTS_DIR || '';
 const G = (n) => `live:google:me@gmail.com|primary|google-${n}`;
 const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow', 900, 800, false]];
@@ -29,14 +28,6 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
     await page.waitForSelector('[data-form]');
   };
   try {
-    if (OFF) {
-      const c = await ctx(412, 860, true), page = await c.newPage();
-      page.on('pageerror', (e) => errors.push(`off: ${e.message}`));
-      await edit(page, OFF, 3, '2026-11-06');
-      assert.equal(await page.locator('[data-form] [name=cal]').count(), 0, 'switch off: no Calendar picker on Edit');
-      checks.push('off: Edit shows no Calendar picker');
-      await c.close();
-    }
     for (const [name, w, h, mobile] of LAYOUTS) {
       const c = await ctx(w, h, mobile), page = await c.newPage();
       page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));

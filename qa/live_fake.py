@@ -30,7 +30,7 @@ def main():
         doc['outgoing']['connected-accounts'] = connected.GRANT
         doc['provider_endpoints'] = {'connected-accounts': ca.base}
     grants.write_text(json.dumps(doc))
-    # SWITCHES_ON=full-editing,...: those Calendar switches start on (an owner POST to api/switches is refused on loopback).
+    # SWITCHES_ON=compact-header,...: those Calendar switches start on (an owner POST to api/switches is refused on loopback).
     on = [x for x in os.environ.get('SWITCHES_ON', '').split(',') if x]
     if on:
         (Path(data) / 'switches.json').write_text(json.dumps({x: True for x in on}))

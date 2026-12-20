@@ -5,7 +5,7 @@
  * button, with that button fully above the bar and tappable; long titles, places and notes wrap. In a desktop browser
  * (Calendar's own switcher) the sheet's last button is on screen too.
  * Calendar runs in a same-origin frame in a host page with a copy of that bar (as qa/bottom_hours.cjs).
- * Run against qa/live_fake.py with SWITCHES_ON=full-editing (loopback dev mode, WIZARD_CORE_DIR=<wizard-ux>/web/core):
+ * Run against qa/live_fake.py (loopback dev mode, WIZARD_CORE_DIR=<wizard-ux>/web/core):
  *   CALENDAR_LIVE_URL=<qa/live_fake.py> node qa/sheet_bottom.cjs   (SHOTS_DIR=<dir> saves sheet-bottom.png) */
 const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
