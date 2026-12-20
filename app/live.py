@@ -176,9 +176,10 @@ def _iso(value, all_day):
 
 
 # Contract 1.9 (issue 111): event details a source may support; Calendar offers each only where the source lists it.
-DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone')
+DETAIL_FEATURES = ('color', 'busy', 'visibility', 'reminders', 'reminders_one', 'meet', 'end_time_zone', 'recurrence')
 COLORS = tuple(str(n) for n in range(1, 12))
 VISIBILITY = ('default', 'public', 'private')
+RRULE_CHARS = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789=;,+-')
 
 
 def _details(body):
@@ -200,6 +201,13 @@ def _details(body):
         if r != 'default' and not (isinstance(r, list) and len(r) <= 5 and all(type(m) is int and 0 <= m <= 40320 for m in r)):
             raise LiveError(400, 'invalid_reminders', 'Up to 5 reminders, each up to 4 weeks before.')
         out['reminders'] = r
+    if 'recurrence' in body:
+        # Contract 1.10: one RRULE (the source app checks it part by part); [] stops a series repeating.
+        r = body['recurrence']
+        if not isinstance(r, list) or len(r) > 1 or not all(isinstance(x, str) and len(x) <= 300 and x.startswith('RRULE:')
+                                                              and set(x[6:]) <= RRULE_CHARS for x in r):
+            raise LiveError(400, 'invalid_recurrence', 'That repeat can\u2019t be saved.')
+        out['recurrence'] = r
     if 'add_meet' in body:
         if not isinstance(body['add_meet'], bool):
             raise LiveError(400, 'invalid_add_meet', 'Add Google Meet is yes or no.')
@@ -459,9 +467,13 @@ class Live:
                 raise LiveError(400, 'invalid_shift', 'Move a series by less than a day.')
             if value:
                 shifts[name] = value
-        if not shifts:
+        # A new repeat rule for the whole series (issue 111, contract 1.10), with the text fields changed in the same save.
+        # A drag's series move keeps ignoring other fields, as before.
+        extra = self._fields({k: body[k] for k in ('title', 'location', 'description', 'attendees', 'recurrence') if k in body}, True) \
+            if 'recurrence' in body else {}
+        if not shifts and 'recurrence' not in extra:
             raise LiveError(400, 'nothing_to_change', 'Nothing to change.')
-        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), 'scope': 'series', **shifts, **self._send(body)}, OWNER)
+        self.sources[sid].call('POST', '/v1/calendar_update_event', {'account': email, **self._ids(body), 'scope': 'series', **shifts, **extra, **self._send(body)}, OWNER)
         self.changed()
         return {'updated': True, 'scope': 'series'}
 

@@ -527,6 +527,9 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .sheet [data-rem-field] select { margin-top: 6px; }
 .ev-form .two.wc-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .ev-form .two.wc-even[hidden] { display: none; }
+.ev-form .wc-gdays { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+.ev-form .wc-gdays[hidden], .ev-form [data-gcustom][hidden] { display: none; }
+.ev-form [data-grepeat-field] select { margin-top: 6px; }
 .sheet .wc-search input { width: 100%; }
 .sheet .wc-results { list-style: none; margin: 8px 0 0; padding: 0; }
 .sheet .wc-hit { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 2px; border-top: 1px solid var(--line); text-align: left; color: var(--ink); }

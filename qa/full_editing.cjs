@@ -177,6 +177,41 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       const off = sent.at(-1)[1];
       assert.deepEqual(off.reminders, []);
       for (const k of ['color', 'busy', 'visibility', 'add_meet']) assert.equal(k in off, false, `${k} not sent when unchanged`);
+      // Repeats on Google (part 1): a new weekly event; a custom every 2 weeks Mon/Wed/Fri until a date; a series changed
+      // to daily from one repeat; a time change together with a repeat change is refused.
+      await openAt(page, 'day=2026-11-04');
+      await page.locator('[data-new]:visible').first().click(); await page.waitForSelector('[data-form]');
+      await page.fill('[data-form] [name=title]', 'Gym');
+      await page.selectOption('[data-form] [name=cal]', 'live:google:me@gmail.com');
+      assert.ok(await page.locator('[data-grepeat-field]').isVisible(), 'Repeat picker on Google');
+      assert.match(await page.locator('[name=grepeat] option[value=weekly]').textContent(), /Every week on Wed/);
+      await page.selectOption('[name=grepeat]', 'weekly');
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      assert.deepEqual(sent.at(-1)[1].recurrence, ['RRULE:FREQ=WEEKLY;BYDAY=WE']);
+      await page.locator('[data-new]:visible').first().click(); await page.waitForSelector('[data-form]');
+      await page.fill('[data-form] [name=title]', 'Run'); await page.selectOption('[data-form] [name=cal]', 'live:google:me@gmail.com');
+      await page.fill('[data-form] [name=start]', '07:00'); await page.fill('[data-form] [name=end]', '08:00');
+      await page.selectOption('[name=grepeat]', 'custom'); await page.fill('[name=ginterval]', '2');
+      for (const d of ['MO', 'FR']) await page.locator(`[name=gday][value=${d}]`).check();
+      await page.selectOption('[name=gend]', 'on'); await page.fill('[name=guntil]', '2027-01-31');
+      if (shots && name === 'phone') { await page.locator('[data-grepeat-field]').scrollIntoViewIfNeeded(); await page.screenshot({path: path.join(shots, 'repeat-custom.png')}); }
+      await page.locator('[data-form] [type=submit]').click(); await closed(page);
+      assert.deepEqual(sent.at(-1)[1].recurrence, ['RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE,FR;UNTIL=20270131T165900Z'], '23:59 Bangkok on the end date, in UTC');
+      // Standup repeats: the picker keeps it, Every day changes the whole series (times untouched).
+      await openAt(page, `event=${encodeURIComponent(G(1))}&day=2026-11-02`);
+      await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
+      await page.waitForSelector('[data-grepeat-field]');
+      assert.equal(await page.inputValue('[name=grepeat]'), 'keep');
+      await page.selectOption('[name=grepeat]', 'daily'); await page.selectOption('[name=gend]', 'after'); await page.fill('[name=gcount]', '20');
+      await page.fill('[data-form] [name=start]', '08:30');
+      await page.locator('[data-form] [type=submit]').click();
+      assert.match(await page.locator('[data-c-msg]').last().textContent(), /Change the repeat on its own/);
+      await page.fill('[data-form] [name=start]', '09:00');
+      await page.locator('[data-form] [type=submit]').click(); await answer(page, 'none'); await closed(page);
+      const ser = sent.at(-1)[1];
+      assert.deepEqual([ser.scope, ser.recurrence, 'start' in ser, ser.id, ser.send_updates], ['series', ['RRULE:FREQ=DAILY;COUNT=20'], false, 'google-1', 'none']);
+      checks.push(`${name}: Google repeats: weekly on create, custom every 2 weeks Mon/Wed/Fri until a date, a series changed to daily x20 (times untouched)`);
+
       // Outlook (wizard-microsoft 1.9): Teams meeting, one reminder, Busy / Free, visibility; no colour, no zone pickers.
       await openAt(page, `event=${encodeURIComponent(M(1))}&day=2026-11-02`);
       await page.waitForSelector('[data-sheet]:not([hidden]) [data-edit]'); await page.locator('[data-edit]').click();
@@ -184,6 +219,7 @@ const LAYOUTS = [['phone', 412, 860, true], ['wide', 1440, 900, false], ['narrow
       for (const sel of ['[data-meet-field]', '[data-rem-field]', '[data-busy-field]', '[data-vis-field]']) assert.ok(await page.locator(sel).isVisible(), `Outlook ${sel}`);
       assert.equal(await page.locator('[data-colour-field]').isVisible(), false, 'Outlook: no colours');
       assert.equal(await page.locator('[data-zone-field]').isVisible(), false, 'Outlook: no zone pickers');
+      assert.equal(await page.locator('[data-grepeat-field]').isVisible(), false, 'Outlook: no repeat picker yet');
       assert.equal((await page.locator('[data-meet-label]').textContent()).trim(), 'Add Teams meeting');
       await page.selectOption('[data-form] [name=remAdd]', '30'); await page.selectOption('[data-form] [name=remAdd]', '1440');
       assert.deepEqual(await page.locator('[data-rem-list] span').allInnerTexts(), ['1 day before'], 'Outlook keeps one reminder');
