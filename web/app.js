@@ -482,11 +482,14 @@
     document.querySelector('.app').classList.toggle('is-empty', none);
     // + shows whenever Calendar shows anything (issue 29): without a Google or Microsoft calendar it explains how to
     // get one you can change, instead of Calendar silently looking read-only.
-    for (const b of document.querySelectorAll('[data-new]')) b.hidden = none;
+    // A saved copy (issue 134) can't change anything: + stays, switched off, and says why.
+    for (const b of document.querySelectorAll('[data-new]')) { b.hidden = none; b.disabled = !!savedAt; b.title = savedAt ? savedLine() : 'New event'; }
     sendTabs(); // the views go to Wizard's bar once there is a calendar, and away again without one
-    // The count is for screen readers only: the calendar itself shows the events.
+    // The count is for screen readers only: the calendar itself shows the events. A saved copy says so, visibly.
     const st = $('[data-status]');
-    if (!(st.dataset.toastUntil > Date.now())) { st.textContent = none ? '' : `${doc.events.length} visible events · ${TZ}`; st.hidden = none; st.classList.add('wc-sr'); }
+    st.toggleAttribute('data-saved-copy', !!savedAt);
+    if (savedAt) { st.textContent = savedLine(); st.hidden = false; st.classList.remove('wc-sr'); }
+    else if (!(st.dataset.toastUntil > Date.now())) { st.textContent = none ? '' : `${doc.events.length} visible events · ${TZ}`; st.hidden = none; st.classList.add('wc-sr'); }
   }
 
   // Domain overlays use the shared Back stack, never app-owned root guards.
@@ -516,7 +519,7 @@
       ${detailRows(e)}
       ${e.live?.by_agent ? '<div class="row" data-by-agent><span class="k">Changed</span><span class="v">by your agent</span></div>' : ''}
       <div class="acts">${e.meet ? `<a href="${esc(e.meet)}" target="_blank" rel="noopener">${cal?.source === 'microsoft' ? 'Join meeting' : 'Join Meet'}</a>` : ''}${maps ? `<a href="${esc(maps)}" target="_blank" rel="noopener">Map</a>` : ''}${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${e.live ? 'Open in ' + (cal?.source === 'microsoft' ? 'Outlook' : 'Google Calendar') : 'Open in Google Calendar'}</a>` : ''}</div>
-      ${e.live ? liveActions(e) : readOnlyNote(cal)}${liveCals().length ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
+      ${e.live && !savedAt ? liveActions(e) : readOnlyNote(cal)}${liveCals().length && !savedAt ? `<div class="live-acts"><button class="btn" data-dup="${esc(e.id)}">Duplicate</button></div>` : ''}<div class="msg" data-c-msg role="status"></div>`;
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
   }
@@ -524,6 +527,7 @@
   // ---- read-only calendars (issue 29): private iCal links and snapshots can't be changed from anywhere, so say so and
   // offer the calendars that can (Google, Microsoft) instead of showing an event with no way to change it. ----
   function readOnlyNote(cal) {
+    if (savedAt) return `<p class="note" data-read-only data-saved-copy>${esc(savedLine())}</p>`;
     // Connected accounts (issue 31) shares calendars read-only: it has no way to change an event.
     const from = cal?.source === 'connected-accounts' ? 'Connected accounts, which shares calendars read-only' : 'a private iCal link, which is read-only';
     // Issue 119: connecting the account in the Google app (Microsoft for Outlook) makes this very calendar changeable
@@ -539,6 +543,12 @@
   function writableHelp() {
     $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Add events</h2><p class="note" data-writable-help>${(doc?.calendars || []).some((c) => c.source === 'connected-accounts') ? 'Your calendars here come from Connected accounts or private iCal links, which are read-only.' : 'Your calendars here come from private iCal links, which are read-only.'} Connect Google or Microsoft to add, change and delete events and answer invites in Calendar.</p>
       <div class="hello-list"><button class="hello-row" data-connect="google"><span class="tile">G</span><span class="main"><b>Google</b><small>Google Calendar</small></span><span class="chev" aria-hidden="true">›</span></button><button class="hello-row" data-connect="microsoft"><span class="tile">M</span><span class="main"><b>Microsoft</b><small>Outlook, Hotmail, Microsoft 365</small></span><span class="chev" aria-hidden="true">›</span></button></div>`;
+    showSheet();
+    if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
+  }
+  // New, Edit and Duplicate while a saved copy shows (issue 134): nothing to fill in that could be lost, just why.
+  function savedHelp() {
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>No connection</h2><p class="note" data-saved-copy>${esc(savedLine())}</p>`;
     showSheet();
     if (!sheetOpen) { sheetOpen = true; sheetBack = WizardApp.back.push(() => { closeSheet(); return true; }); }
   }
@@ -898,6 +908,7 @@
   const pad = (n) => String(n).padStart(2, '0');
   const hhmm = (mins) => `${pad(Math.floor(mins / 60) % 24)}:${pad(mins % 60)}`;
   function openForm(e, preset) {
+    if (savedAt) return savedHelp();
     const cals = liveCals(); if (!cals.length) return writableHelp();
     // Duplicate (issue 111): a New event form filled from another event (src); e is only the event being edited.
     const src = e || preset?.dup || null;
@@ -949,7 +960,7 @@
   // Move to another calendar (issue 111 part 8, on for everyone): any event Edit can change (not an invitation from
   // someone else) that doesn't repeat. Each account here holds one calendar, so a move is to another account: Calendar
   // adds the event there and removes it here (api/live/move, one request that undoes the add when the removal fails).
-  const canMove = (e) => !!e?.live && !e.live.recurring && (e.live.is_organizer || !e.live.invited) && liveCals().length > 1;
+  const canMove = (e) => !savedAt && !!e?.live && !e.live.recurring && (e.live.is_organizer || !e.live.invited) && liveCals().length > 1;
   async function save(f, e) {
     if (e && f.cal && f.cal.value !== e.cal) return moveSave(f, e);
     const title = f.title.value.trim();
@@ -1104,7 +1115,7 @@
     } else bits.push(evWhen(ev));
     return bits.filter(Boolean).join(' · ');
   }
-  const pending = () => doc?.suggestions || [];
+  const pending = () => (savedAt ? [] : doc?.suggestions || []);
   function renderSugg() {
     const box = $('[data-sugg]'), list = pending();
     box.hidden = !list.length;
@@ -1558,6 +1569,82 @@
     } catch (e) { btn.disabled = false; btn.textContent = 'Sync now'; say(e.message); }
   }
 
+  // ---- Saved copy for no connection (issue 134, wizard.md home_screen.offline) ----
+  // After each live read the page keeps today-14 .. today+56 (events, calendars, time zone) on this device, in the
+  // wizard-calendar- WizOffline replica's caches (WizOffline.clear() wipes them): the answer replaces what it covers,
+  // anything older than the window goes, and at most COPY_MAX events stay (the oldest go first). Read-only: while it
+  // shows (savedAt), every control that changes something is off and says why. It is never kept as "offline": a live
+  // answer always replaces it.
+  const COPY_CACHE = 'wizard-calendar-events-v1', COPY_KEY = new URL('saved-events.json', location.href).href;
+  const COPY_MAX = 3000, COPY_BACK = 14, COPY_AHEAD = 57, COPY_EVERY = 10 * 60e3;
+  let savedAt = 0, copyAsked = 0, copyChain = Promise.resolve();
+  const canKeep = (() => { try { return isSecureContext && self.origin !== 'null' && !!window.caches; } catch { return false; } })();
+  const copyWindow = () => { const t = todayKey(); return [addDays(t, -COPY_BACK), addDays(t, COPY_AHEAD)]; };
+  // The days an event covers, [first, last], in the calendar's zone (an all-day end is exclusive).
+  const evDays = (e) => (e.allDay ? [e.start.slice(0, 10), addDays((e.end || e.start).slice(0, 10), -1)]
+    : [dayKey(new Date(e.start)), dayKey(new Date(Math.max(+new Date(e.start), new Date(e.end || e.start) - 1)))]);
+  const overlaps = (e, a, b) => { try { const [s, t] = evDays(e); return s < b && t >= a; } catch { return false; } };
+  function savedLine() {
+    const at = new Date(savedAt), day = dayKey(at), time = fmtT(at.toISOString());
+    const when = day === todayKey() ? time : `${fmtC(day, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+    return `Saved copy from ${when} · changes wait for the connection`;
+  }
+  async function readCopy() {
+    if (!canKeep) return null;
+    try { const r = await (await caches.open(COPY_CACHE)).match(COPY_KEY); const c = r && await r.json(); return c?.v === 1 && Array.isArray(c.events) ? c : null; } catch { return null; }
+  }
+  // Show the copy; a live answer on screen wins unless the connection just went (force).
+  function showCopy(c, force) {
+    if (!c || (doc && !doc.savedCopy && !force)) return false;
+    const { v, at, from, to, ...rest } = c;
+    const first = !doc;
+    savedAt = at; doc = { ...rest, suggestions: [], liveRange: [from, to], savedCopy: true }; range = doc.liveRange;
+    if (c.timezone && c.timezone !== TZ) { TZ = c.timezone; if (first && !startLink?.day) { sel = todayKey(); view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; needScroll = true; } }
+    if (sheetOpen) closeSheet(); // an open form can't be saved any more: it says so when opened again
+    render(); return true;
+  }
+  // d: a live (not stale) answer for [from, to).
+  function keepCopy(d, from, to) {
+    if (!canKeep || !d || d.stale || d.savedCopy) return;
+    copyChain = copyChain.then(async () => {
+      const [a, b] = copyWindow(), old = await readCopy();
+      const { events, suggestions, stale, liveRange, ...rest } = d;
+      let kept = [...(old?.events || []).filter((e) => !overlaps(e, from, to)), ...(events || [])].filter((e) => overlaps(e, a, b));
+      if (kept.length > COPY_MAX) kept = kept.map((e) => [evDays(e)[1], e]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).slice(-COPY_MAX).map((x) => x[1]);
+      const body = JSON.stringify({ ...rest, v: 1, at: Date.now(), from: a, to: b, events: kept });
+      await (await caches.open(COPY_CACHE)).put(COPY_KEY, new Response(body, { headers: { 'Content-Type': 'application/json' } }));
+    }).catch(() => { /* storage full or blocked: Calendar works online as before */ });
+    // The view's own read may not reach the whole window (another month, or late in this one): read the rest now and
+    // then, and at once after a change (a load right after a write is a fresh answer covering it already).
+    const [a, b] = copyWindow();
+    if ((from <= a && to >= b) || Date.now() - copyAsked < COPY_EVERY) return;
+    copyAsked = Date.now();
+    (async () => {
+      for (const q of ['', '&wait=1']) {
+        const r = await fetch(`${API}?from=${a}&to=${b}${q}`, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } });
+        if (!r.ok) return;
+        const w = await r.json();
+        if (!w.stale) return keepCopy(w, a, b);
+      }
+    })().catch(() => {});
+  }
+  // The WizOffline worker (sw.js) keeps the page itself and the Wizard files it loads, so a pin opens with no connection.
+  // A sandboxed window (opaque origin) has none: Calendar then opens online only, as before.
+  function startOffline() {
+    try {
+      if (!canKeep || !window.WizOffline || !navigator.serviceWorker) return;
+      const kit = window.WizOffline.create({ prefix: 'wizard-calendar-', base: './', worker: 'sw.js' });
+      // The shared Wizard files loaded before the worker took control: ask for them once more through it, so the
+      // very first open already keeps them.
+      kit.started.then(() => {
+        for (const e of performance.getEntriesByType('resource')) {
+          const u = new URL(e.name);
+          if (u.origin === location.origin && /^\/wizard-os-home\/(core|kit)\//.test(u.pathname)) fetch(u.href, { credentials: 'same-origin' }).catch(() => {});
+        }
+      }, () => {});
+    } catch { /* no offline copy: Calendar opens online as before */ }
+  }
+
   // The live window follows the view: about two weeks before the shown month to two months after.
   function wanted() {
     const k = sel || todayKey(), first = `${k.slice(0, 7)}-01`;
@@ -1588,13 +1675,17 @@
         // today and now (unless a reminder's link chose the day).
         if (!doc) { if (!startLink?.day) { sel = todayKey(); view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; } needScroll = true; }
       }
-      doc = d; range = d.liveRange || null; sgGen++;
+      doc = d; range = d.liveRange || null; sgGen++; savedAt = 0;
       if (!sel) sel = todayKey();
       if (!view) view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
       render();
       if (d.stale && how !== 'wait') load('wait').catch(() => {});
+      else keepCopy(d, from, to);
     } catch (err) {
       if (how === 'wait') return; // the follow-up failed: the last read stays on screen
+      // No connection, or Wizard out of reach (issue 134): the saved copy, if this device has one, instead of an error.
+      if (seq === loadSeq && doc?.savedCopy) { render(); throw err; } // (a link may have moved the day)
+      if (seq === loadSeq && showCopy(await readCopy())) throw err;
       $('[data-status]').textContent = 'Unable to load calendar. Open Settings and Sync now to retry.'; $('[data-status]').classList.remove('wc-sr'); $('[data-status]').hidden = false;
       $('[data-foot]').textContent = 'Unable to load calendar. Open Settings and Sync now to retry.';
       throw err;
@@ -1702,7 +1793,7 @@
   // saves through the editor's own path (api/live/update, same account and calendar), then offers Undo.
   // Events you can't change (iCal, Connected accounts, invites you didn't organise) don't move: not-allowed cursor. ----
   const SNAP = 15;
-  const canDrag = (e) => !!e?.live && (e.live.is_organizer || !e.live.invited);
+  const canDrag = (e) => !savedAt && !!e?.live && (e.live.is_organizer || !e.live.invited);
   const wallOf = (iso) => ({ day: dayKey(new Date(iso)), m: hm(iso) });
   const wallAt = (day, m) => { const d = Math.floor(m / 1440); return { day: addDays(day, d), m: m - d * 1440 }; };
   const wallStr = (w) => `${w.day}T${hhmm(w.m)}`;
@@ -2060,7 +2151,16 @@
   // Issue 108: the grid for the saved view paints now; the events fill in when the box answers.
   renderView(); $('[data-status]').classList.add('wc-sr');
   loadSwitches();
+  // Issue 134: every open reads live first. With no connection the saved copy shows at once; with one that doesn't
+  // answer in 3 s it shows until the answer comes, which then replaces it.
+  if (navigator.onLine === false) readCopy().then((c) => { if (!doc) showCopy(c); });
+  setTimeout(() => { if (!doc) readCopy().then((c) => { if (!doc) showCopy(c); }); }, 3000);
   load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
+  startOffline();
+  // Back online (airplane mode off): the live view returns without a reopen; Wizard out of reach: tried every 30 s.
+  window.addEventListener('online', () => { load(false).catch(() => {}); });
+  window.addEventListener('offline', () => { readCopy().then((c) => showCopy(c, true)); });
+  setInterval(() => { if (savedAt && !document.hidden && navigator.onLine !== false) load(false).catch(() => {}); }, 30e3);
   setInterval(() => { renderTodayBtn(); if (doc && mode !== 'month') renderTime(); }, 60e3);
   // Window resized (phone rotated, window tiled/maximised): refit the hour height.
   new ResizeObserver(() => { if (doc && mode !== 'month' && fitHour() !== HOUR) renderTime(); }).observe($('[data-tbody]'));

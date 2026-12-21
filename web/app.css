@@ -538,3 +538,6 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 .sheet .wc-ht b { overflow-wrap: anywhere; }
 .sheet .wc-ht small { color: var(--ink-2); font-size: .8125rem; overflow-wrap: anywhere; }
 .blk.wc-pick { opacity: .9; }
+
+/* Issue 134: + while a saved copy shows (no connection): there, but off. */
+[data-new]:disabled { opacity: .4; cursor: not-allowed; }
