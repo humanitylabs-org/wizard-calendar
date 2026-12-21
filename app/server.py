@@ -50,7 +50,7 @@ WEB = {'index.html', 'app.js', 'app.css', 'icon.svg', 'connect.js', 'settings.js
 # `Sec-Fetch-Site: cross-site` and no Referer; refusing that left Calendar stuck on "Loading calendar…".
 # They hold no owner data, so any trusted Host may load them from any frame; everything else keeps the same-site rule.
 PAGE_FILES = WEB - {'index.html'}
-VERSION = '0.3.54'
+VERSION = '0.3.55'
 # Issue 134: Calendar opens with no connection (a home-screen pin, wizard.md home_screen.offline). sw.js is the shared
 # wizard-ux WizOffline worker (web/offline-sw.js, vendored byte for byte with web/offline-kit.js) with this config: the
 # page files it keeps, plus the Wizard's shared files the page loads (network first, the last copy kept). Its version
