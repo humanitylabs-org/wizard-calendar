@@ -30,6 +30,10 @@ view:
     path: web
     build: python3 tools/check_view.py
     dist: web
+# Issue 134: a home-screen pin opens with no connection, read-only, from the copy this device saved last time online
+# (the wizard-calendar- WizOffline replica). No route_state / position_keys: Calendar keeps no reading place or route.
+home_screen:
+  offline: true
 provides: [calendar-viewing, calendar-import, calendar]
 system: false
 # notifications: reminders before events go to the Notifications app (wizard-os#1198).
