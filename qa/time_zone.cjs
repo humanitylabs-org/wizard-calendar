@@ -53,7 +53,7 @@ const dayIn = (zone) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).for
       const page = await open(OFF, 412, 860);
       await settings(page);
       assert.equal(await page.locator('[data-time-zone]').count(), 0, 'switch off: no picker');
-      if (SHOTS) await page.screenshot({ path: `${SHOTS}/before.png` });
+      if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${SHOTS}/before.png` }); }
     }
     console.log('time zone picker ok');
   } finally { await browser.close(); }
