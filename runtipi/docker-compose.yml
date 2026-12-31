@@ -28,6 +28,8 @@
         "WIZARD_SHELL_AUTH": "${WIZARD_SHELL_AUTH:-tailscale-serve}",
         "WIZARD_OWNER_LOGINS": "${WIZARD_OWNER_LOGINS:-}",
         "WIZARD_GRANTS_FILE": "/wizard/grants.json",
+        "CALENDAR_AGENT_INBOX_TOKEN": "${CALENDAR_AGENT_INBOX_TOKEN:-}",
+        "CALENDAR_AGENT_SERVICE": "${CALENDAR_AGENT_SERVICE:-http://wizard-agent-service:8787}",
         "CALENDAR_RADICALE_URL": "http://wizard-calendar-dav:5232"
       },
       "volumes": [

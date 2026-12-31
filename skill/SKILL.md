@@ -17,7 +17,8 @@ suggestions (`suggested: true`) and change nothing until the owner taps Approve 
 there. Only the owner approves, dismisses or changes the level; a refusal (`agent_access_denied`) is final.
 
 Calendar uses the owner's time zone for the whole Wizard. When he moves or travels, change it with the Wizard's
-`wizard_time_zone` tool (Calendar follows within a minute); never edit `CALENDAR_TIMEZONE` or restart Calendar for it.
+`wizard_time_zone` tool (Calendar follows within a minute) or, while it is listed, Calendar's own
+`calendar_time_zone` (the same setting; the owner has it in Calendar > Settings > Time zone); never edit `CALENDAR_TIMEZONE` or restart Calendar for it.
 
 **Calendar on this Wizard** (only when the owner turned it on): `local_calendar_list` reads it; `local_calendar_create`
 / `_update` / `_delete` add, change and delete its events (repeat: none, daily, weekly, monthly, yearly; for one repeat
