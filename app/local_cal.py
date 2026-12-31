@@ -110,8 +110,13 @@ def _check_rule(start, rrule, zone):
 
 class Local:
     def __init__(self, load, save, timezone, now=None):
-        self._load, self._save, self.tz = load, save, timezone
+        self._load, self._save, self.zone = load, save, timezone
         self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
+
+    @property
+    def tz(self):
+        """The zone now: a name, or a function that gives it (the owner can change his any time, wizard-os#1948)."""
+        return self.zone() if callable(self.zone) else self.zone
 
     # ---------- storage ----------
     def doc(self):

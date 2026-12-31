@@ -144,7 +144,7 @@ subsequent write; it never contains a private iCal URL.
 Runtime environment:
 
 - `PORT` (8799) and `BIND` (127.0.0.1 outside Compose).
-- `CALENDAR_TIMEZONE` (UTC).
+- `CALENDAR_TIMEZONE` (UTC): used only until the box has an owner time zone (`/wizard/owner-clock.json`).
 - `ICAL_SYNC_INTERVAL` in seconds (900; set 0 only for isolated tests).
 - `WIZARD_TRUSTED_HOSTS` and `WIZARD_TRUSTED_ORIGINS` exact allowlists.
 - `WIZARD_CORE_DIR` for the approved standalone shared resource.

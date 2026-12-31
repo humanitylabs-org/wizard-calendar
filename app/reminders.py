@@ -93,13 +93,18 @@ def post(args, url=NOTIFY_URL, timeout=10):
 class Reminders:
     def __init__(self, data_dir, events, timezone, send=None, clock=time.time, log=None):
         self.dir = Path(data_dir)
-        self.events, self.tz = events, timezone
+        self.events, self.zone = events, timezone
         self.send = send or post
         self.clock = clock
         self.log = log or (lambda message: None)
         self.lock = threading.RLock()
         self.last_error = ''
         self.last_sent = None
+
+    @property
+    def tz(self):
+        """The zone now: a name, or a function that gives it (the owner can change his any time, wizard-os#1948)."""
+        return self.zone() if callable(self.zone) else self.zone
 
     # ---------- the owner's settings (DATA/reminders.json) ----------
     def _read(self, name, fallback):

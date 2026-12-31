@@ -207,7 +207,7 @@ class DavCalendar:
     """local_cal.Local's load/save: Radicale is the store, local.json the mirror."""
 
     def __init__(self, radicale, read_mirror, write_mirror, local_mod, timezone, log=None):
-        self.rad, self.read_mirror, self.write_mirror, self.lc, self.tz = radicale, read_mirror, write_mirror, local_mod, timezone
+        self.rad, self.read_mirror, self.write_mirror, self.lc, self.zone = radicale, read_mirror, write_mirror, local_mod, timezone
         self.lock = threading.RLock()
         self.log = log or (lambda message: None)
         self.last_error = ''
@@ -226,13 +226,13 @@ class DavCalendar:
 
     def ics(self, rec):
         """One event series (master + changed repeats) as its own VCALENDAR object."""
-        one = self.lc.Local(lambda: {'schemaVersion': 1, 'events': [rec]}, lambda d: None, self.tz)
+        one = self.lc.Local(lambda: {'schemaVersion': 1, 'events': [rec]}, lambda d: None, self.zone)
         return one.export_ics()
 
     def _parse(self, text, old=None):
         """A Radicale object -> a stored event (None for anything Calendar can't show, e.g. a VTODO)."""
         tmp = {'schemaVersion': 1, 'events': [], 'agentAccess': 'read_only'}
-        one = self.lc.Local(lambda: tmp, lambda d: None, self.tz)
+        one = self.lc.Local(lambda: tmp, lambda d: None, self.zone)
         try:
             one.import_ics(text)
         except Exception:  # noqa: BLE001 - a phone's odd object never breaks the calendar
