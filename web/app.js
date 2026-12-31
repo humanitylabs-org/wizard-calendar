@@ -702,7 +702,7 @@
     }
     return new Date(t).toISOString();
   }
-  const zoneOpts = (sel) => [...new Set([sel, TZ, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
+  const zoneOpts = (sel, more = []) => [...new Set([sel, TZ, ...more, ...ZONES])].map((z) => `<option value="${esc(z)}"${z === sel ? ' selected' : ''}>${esc(zoneName(z))}</option>`).join('');
   const calFeatures = (calId) => ((doc?.calendars || []).find((c) => c.id === calId) || {}).features || [];
   function detailRows(e) {
     if (!e.live || e.live.local) return '';
@@ -1244,6 +1244,21 @@
     } catch (e) { selEl.value = weekPref; say(e.message); }
     finally { selEl.disabled = false; }
   }
+  // Settings > Time zone (issue 139): the one zone the whole Wizard uses, saved by the box; here it counts at once.
+  const zoneNote = () => `It is ${fmtT(new Date().toISOString())} there now. Your whole Wizard uses this time zone: Calendar, reminders, daily jobs and reports.`;
+  const timeZoneBox = () => switchOn('time-zone') ? `<h3 class="wcs-h">Time zone</h3><label class="field">Your time zone<select data-time-zone aria-label="Time zone"${!doc || savedAt ? ' disabled' : ''}>${zoneOpts(TZ, ['UTC'])}</select></label><p class="note" data-time-zone-note role="status">${esc(zoneNote())}</p>` : '';
+  async function setTimeZone(selEl) {
+    const note = $('[data-time-zone-note]'), onToday = sel === todayKey();
+    selEl.disabled = true; note.textContent = 'Saving…';
+    try {
+      const d = await livePost('api/time-zone', { timeZone: selEl.value });
+      await load(false).catch(() => {});
+      if (d.time_zone !== TZ) throw new Error('Saved, but Calendar could not load your events. Try again in a moment.');
+      if (onToday) goToday();
+      note.textContent = zoneNote();
+    } catch (e) { selEl.value = TZ; note.textContent = e.message; }
+    finally { selEl.disabled = false; }
+  }
   async function toggleSwitch(btn) {
     const id = btn.dataset.switch, on = !switchOn(id);
     btn.disabled = true;
@@ -1266,7 +1281,7 @@
     const list = (doc?.calendars || []).filter(c => !c.live && !c.readOnly).map(c => `<button class="cal${c.hidden ? ' off' : ''}" data-vis="${esc(c.id)}" role="switch" aria-checked="${!c.hidden}"><i style="background:${esc(c.color)}"></i><span class="nm">${esc(c.name)}<small>${c.hidden ? 'Hidden' : `${c.count} events`}</small></span><span class="sw"></span></button>`).join('');
     const sources = (doc?.connected || []).map(source => `<div class="source"><span class="nm">${esc(source.name)}<small>${source.error ? esc(source.error) : source.lastSyncedAt ? `Updated ${esc(fmtSynced(source.lastSyncedAt))}` : 'Google iCal'}</small></span><button class="remove" data-remove-source="${esc(source.id)}">Remove</button></div>`).join('');
     const sync = (doc?.connected || []).length ? `<div class="sync"><span>${doc?.syncedAt ? `Updated ${esc(fmtSynced(doc.syncedAt))}` : 'Not updated yet'}</span><button class="btn" data-sync>Sync now</button></div>` : '';
-    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${weekStartBox()}${remindersBox()}${localSettings()}
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Settings</h2><div class="wcs" data-wcs></div>${timeZoneBox()}${weekStartBox()}${remindersBox()}${localSettings()}
       <h3 class="wcs-h">Private iCal links</h3><p class="note">Read-only. Anyone with the link can read that calendar, so it stays private on this Wizard.</p>${sync}${sources}
       <label class="field">Calendar name<input type="text" data-source-name maxlength="300" autocomplete="off" placeholder="Personal"></label><label class="field">Google iCal link<input type="text" data-source-url maxlength="4096" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://calendar.google.com/…/basic.ics"></label><button class="btn" data-add-source>Add link</button>
       ${list ? `<h3 class="wcs-h">Shown calendars</h3>${list}` : ''}
@@ -1437,6 +1452,7 @@
 
   document.addEventListener('change', async event => {
     if (event.target.matches('[data-local-level]')) return setLocalLevel(event.target);
+    if (event.target.matches('[data-time-zone]')) return setTimeZone(event.target);
     if (event.target.matches('[data-week-start]')) return setWeekStart(event.target);
     if (event.target.matches('[data-rem-minutes]')) { const v = event.target.value; return changeReminders(event.target, { minutes: v === 'none' ? null : +v }); }
     if (event.target.matches('[data-local-import]')) return importIcs(event.target);

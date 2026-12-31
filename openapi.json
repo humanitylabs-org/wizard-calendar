@@ -500,6 +500,31 @@
         }
       }
     },
+    "/api/time-zone": {
+      "post": {
+        "summary": "Set the owner's time zone for the whole Wizard (issue 139): {timeZone: IANA name}. Owner page only, while the time-zone switch is on.",
+        "responses": {
+          "200": {
+            "description": "time_zone, and the date and time there now"
+          },
+          "400": {
+            "description": "Unknown time zone"
+          },
+          "403": {
+            "description": "Not the owner"
+          },
+          "404": {
+            "description": "The switch is off"
+          },
+          "409": {
+            "description": "The Wizard needs an update first"
+          },
+          "502": {
+            "description": "The Wizard could not save it"
+          }
+        }
+      }
+    },
     "/api/reminders/test": {
       "post": {
         "summary": "Send one sample reminder through the Notifications app now. Owner page only.",

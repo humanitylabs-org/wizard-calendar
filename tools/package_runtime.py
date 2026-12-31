@@ -62,6 +62,9 @@ compose = {'services': {'wizard-calendar': {
         'WIZARD_SHELL_AUTH': '${WIZARD_SHELL_AUTH:-tailscale-serve}',
         'WIZARD_OWNER_LOGINS': '${WIZARD_OWNER_LOGINS:-}',
         'WIZARD_GRANTS_FILE': '/wizard/grants.json',
+        # The App Manager fills in Calendar's own Agent Service app token (issue 139: saving the owner's time zone).
+        'CALENDAR_AGENT_INBOX_TOKEN': '${CALENDAR_AGENT_INBOX_TOKEN:-}',
+        'CALENDAR_AGENT_SERVICE': '${CALENDAR_AGENT_SERVICE:-http://wizard-agent-service:8787}',
         'CALENDAR_RADICALE_URL': 'http://wizard-calendar-dav:5232'},
     'volumes': ['${APP_SOURCE_DIR}:/app:ro', '${APP_DATA_DIR}/data:/data'],
     'command': ['python', 'app/server.py'],
