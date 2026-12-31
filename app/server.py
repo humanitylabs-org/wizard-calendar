@@ -25,14 +25,22 @@ import dav
 import ical_feed
 import live
 import local_cal
+import owner_clock
 import reminders
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.environ.get('DATA_DIR', './data')).resolve()
 PORT = int(os.environ.get('PORT', '8799'))
 BIND = os.environ.get('BIND', '127.0.0.1')
-TZ = os.environ.get('CALENDAR_TIMEZONE', 'UTC')
-ZoneInfo(TZ)  # fail explicitly on an invalid deployment timezone
+INSTALL_TZ = os.environ.get('CALENDAR_TIMEZONE', 'UTC')
+ZoneInfo(INSTALL_TZ)  # fail explicitly on an invalid deployment timezone
+
+
+def tz():
+    """The owner's time zone, the same as the rest of the Wizard; the install's own until this box has one."""
+    return owner_clock.chosen() or INSTALL_TZ
+
+
 CORE = Path(os.environ['WIZARD_CORE_DIR']).resolve() if os.environ.get('WIZARD_CORE_DIR') else None
 LOCAL_HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'} | set(filter(None, os.environ.get('WIZARD_LOCAL_HOSTS', '').split(',')))
 # Owner-facing hosts are added to, never replace, the local agent route (MCP over loopback / the app network).
@@ -50,7 +58,7 @@ WEB = {'index.html', 'app.js', 'app.css', 'icon.svg', 'connect.js', 'settings.js
 # `Sec-Fetch-Site: cross-site` and no Referer; refusing that left Calendar stuck on "Loading calendar…".
 # They hold no owner data, so any trusted Host may load them from any frame; everything else keeps the same-site rule.
 PAGE_FILES = WEB - {'index.html'}
-VERSION = '0.3.55'
+VERSION = '0.3.56'
 # Issue 134: Calendar opens with no connection (a home-screen pin, wizard.md home_screen.offline). sw.js is the shared
 # wizard-ux WizOffline worker (web/offline-sw.js, vendored byte for byte with web/offline-kit.js) with this config: the
 # page files it keeps, plus the Wizard's shared files the page loads (network first, the last copy kept). Its version
@@ -204,12 +212,12 @@ def _mirror_write(doc):
     _save_path(DATA / 'local.json', doc)
 
 
-DAV_CAL = dav.DavCalendar(RADICALE, _mirror_read, _mirror_write, local_cal, TZ, log=lambda m: print(m, file=sys.stderr))
+DAV_CAL = dav.DavCalendar(RADICALE, _mirror_read, _mirror_write, local_cal, tz, log=lambda m: print(m, file=sys.stderr))
 
 
 # The local calendar (issue 58): Radicale keeps the events and DATA/local.json is their full mirror (app/dav.py),
 # written like every other state file (atomic, fsynced). When Radicale is down Calendar works from the mirror.
-LOCAL = local_cal.Local(DAV_CAL.load, DAV_CAL.save, TZ)
+LOCAL = local_cal.Local(DAV_CAL.load, DAV_CAL.save, tz)
 
 # Phone sync (CalDAV + CardDAV through Calendar's /dav/ path): one password the owner makes in Settings, stored hashed.
 PHONE_USER = dav.USER
@@ -343,7 +351,7 @@ def gateway_ok(headers):
 
 
 def empty():
-    return {'schemaVersion': 1, 'timezone': TZ, 'calendars': [], 'events': [], 'syncedAt': None}
+    return {'schemaVersion': 1, 'timezone': tz(), 'calendars': [], 'events': [], 'syncedAt': None}
 
 
 def _read_json(path: Path, fallback):
@@ -445,7 +453,7 @@ def text(value, name, limit=300, required=False):
 def validate(doc):
     if not isinstance(doc, dict) or type(doc.get('schemaVersion')) is not int or doc.get('schemaVersion') != 1:
         raise ValueError('schemaVersion must be 1')
-    timezone = text(doc.get('timezone', TZ), 'timezone', 100, True)
+    timezone = text(doc.get('timezone', tz()), 'timezone', 100, True)
     try:
         ZoneInfo(timezone)
     except (ValueError, KeyError):
@@ -539,7 +547,7 @@ def _replace_source_snapshot(previous, source, parsed, now=None):
     source_id = source['id']
     candidate = {
         'schemaVersion': 1,
-        'timezone': previous.get('timezone', TZ),
+        'timezone': previous.get('timezone', tz()),
         'calendars': [cal for cal in previous.get('calendars', []) if cal.get('id') != source_id] + parsed['calendars'],
         'events': [event for event in previous.get('events', []) if event.get('cal') != source_id] + parsed['events'],
     }
@@ -562,7 +570,7 @@ def add_ical_source(name, url, *, fetcher=None, now=None):
         payload = fetcher(safe_url)
     except OSError as exc:
         raise ValueError(str(exc)[:300] or 'Could not fetch the Google iCal feed') from None
-    parsed = ical_feed.parse_ical(payload, calendar_id=source_id, calendar_name=name, timezone=TZ, now=now)
+    parsed = ical_feed.parse_ical(payload, calendar_id=source_id, calendar_name=name, timezone=tz(), now=now)
     timestamp = now or dt.datetime.now(dt.timezone.utc).isoformat()
     source = {'id': source_id, 'name': name, 'url': safe_url, 'createdAt': timestamp, 'lastSyncedAt': timestamp, 'error': ''}
     with LOCK:
@@ -588,7 +596,7 @@ def remove_ical_source(source_id):
         previous = read()
         candidate = {
             'schemaVersion': 1,
-            'timezone': previous.get('timezone', TZ),
+            'timezone': previous.get('timezone', tz()),
             'calendars': [cal for cal in previous.get('calendars', []) if cal.get('id') != source_id],
             'events': [event for event in previous.get('events', []) if event.get('cal') != source_id],
         }
@@ -614,7 +622,7 @@ def sync_ical_sources(*, fetcher=None, now=None):
                 continue
             try:
                 payload = fetcher(source['url'])
-                parsed = ical_feed.parse_ical(payload, calendar_id=source_id, calendar_name=source['name'], timezone=TZ, now=now)
+                parsed = ical_feed.parse_ical(payload, calendar_id=source_id, calendar_name=source['name'], timezone=tz(), now=now)
                 timestamp = now or dt.datetime.now(dt.timezone.utc).isoformat()
                 with LOCK:
                     sources = _source_doc()
@@ -644,7 +652,7 @@ def sync_ical_sources(*, fetcher=None, now=None):
 def _live_range(start=None, end=None):
     if start and end:
         return start, end
-    today = dt.datetime.now(ZoneInfo(TZ)).date()
+    today = dt.datetime.now(ZoneInfo(tz())).date()
     return (today + dt.timedelta(days=LIVE_WINDOW[0])).isoformat(), (today + dt.timedelta(days=LIVE_WINDOW[1])).isoformat()
 
 
@@ -668,6 +676,7 @@ def view(start=None, end=None, caller=None, suggest=True, wait=True):
     owner's page opening, issue 108) answers from the last read of Google, Microsoft and Connected accounts at once
     while they are read again; 'stale' then tells the page to ask again with wait for the new read."""
     doc = read()
+    doc['timezone'] = owner_clock.chosen() or doc['timezone']
     hidden = set(doc.get('hidden', []))
     for calendar_row in doc['calendars']:
         calendar_row.update(hidden=calendar_row['id'] in hidden, ok=True, count=sum(event['cal'] == calendar_row['id'] for event in doc['events']))
@@ -751,7 +760,7 @@ def view(start=None, end=None, caller=None, suggest=True, wait=True):
 
 # Reminders before events (wizard-os#1198, on for everyone): read as the owner, like the owner's own page.
 REMINDERS = reminders.Reminders(DATA, lambda first, last: view(first, last, live.OWNER, suggest=False)['events'],
-                                TZ, log=lambda m: print(m, file=sys.stderr, flush=True))
+                                tz, log=lambda m: print(m, file=sys.stderr, flush=True))
 
 
 def forget_reads():
@@ -765,7 +774,7 @@ def forget_reads():
 def page_window(today=None):
     """The window the owner's page asks for when it opens on today (web/app.js wanted()): three weeks before this
     month to ten weeks after its first day."""
-    first = (today or dt.datetime.now(ZoneInfo(TZ)).date()).replace(day=1)
+    first = (today or dt.datetime.now(ZoneInfo(tz())).date()).replace(day=1)
     return (first - dt.timedelta(days=21)).isoformat(), (first + dt.timedelta(days=70)).isoformat()
 
 
@@ -778,7 +787,7 @@ def search(q, today=None):
     words = [w for w in str(q or '').lower().split() if w][:8]
     if not words:
         return {'q': '', 'events': []}
-    today = today or dt.datetime.now(ZoneInfo(TZ)).date()
+    today = today or dt.datetime.now(ZoneInfo(tz())).date()
     first, last = (today + dt.timedelta(days=SEARCH_DAYS[0])).isoformat(), (today + dt.timedelta(days=SEARCH_DAYS[1])).isoformat()
     found, seen = [], set()
     for event in view(first, last, live.OWNER, suggest=False)['events']:
@@ -1337,7 +1346,7 @@ class Handler(BaseHTTPRequestHandler):
                             or not 0 < (dt.date.fromisoformat(last) - dt.date.fromisoformat(first)).days <= 400:
                         raise live.LiveError(400, 'invalid_range', 'from and to must be dates, at most 400 days apart.')
                     own = LOCAL.window(first, last)
-                    return answer({'calendar': own['calendar']['name'], 'timezone': TZ, 'from': first, 'to': last, 'events': [
+                    return answer({'calendar': own['calendar']['name'], 'timezone': tz(), 'from': first, 'to': last, 'events': [
                         {'id': e['live']['id'], 'title': e['title'], 'start': e['start'], 'end': e['end'], 'all_day': e['allDay'],
                          'location': e['location'], 'description': e['description'], 'repeat': e['live']['repeat'],
                          'series_id': e['live']['series_id']} for e in own['events']]})

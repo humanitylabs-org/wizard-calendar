@@ -16,6 +16,9 @@ default, Can edit), enforced by the Google and Microsoft apps. At Suggest only y
 suggestions (`suggested: true`) and change nothing until the owner taps Approve in Calendar: tell him it is waiting
 there. Only the owner approves, dismisses or changes the level; a refusal (`agent_access_denied`) is final.
 
+Calendar uses the owner's time zone for the whole Wizard. When he moves or travels, change it with the Wizard's
+`wizard_time_zone` tool (Calendar follows within a minute); never edit `CALENDAR_TIMEZONE` or restart Calendar for it.
+
 **Calendar on this Wizard** (only when the owner turned it on): `local_calendar_list` reads it; `local_calendar_create`
 / `_update` / `_delete` add, change and delete its events (repeat: none, daily, weekly, monthly, yearly; for one repeat
 pass its id, `scope: series` for all). Changes work only when the owner set Calendar > Settings > This Wizard's
