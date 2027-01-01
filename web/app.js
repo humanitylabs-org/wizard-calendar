@@ -199,10 +199,10 @@
     t.setAttribute('aria-label', `${long}. Jump to today`);
     fitTitle();
   }
-  // Steps down long/short -> shortest -> shortest in a smaller font until the shown text fits the room it gets (measured
-  // in fractional pixels: a 1 px rounding is enough for an ellipsis).
+  // Steps down: without the arrow labels (issue 143) -> shortest title -> shortest in a smaller font, until the shown text
+  // fits the room it gets (measured in fractional pixels: a 1 px rounding is enough for an ellipsis).
   function fitTitle() {
-    const t = $('[data-month]');
+    const t = $('[data-month]'), go = $('[data-go]');
     const fits = () => {
       const span = [...t.children].find((c) => c.getClientRects().length);
       if (!span) return true;
@@ -210,7 +210,9 @@
       const room = t.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
       return span.getBoundingClientRect().width <= room + 0.01;
     };
-    t.classList.remove('wc-tight', 'wc-small');
+    t.classList.remove('wc-tight', 'wc-small'); go.classList.remove('wc-nolabels');
+    if (fits()) return;
+    go.classList.add('wc-nolabels');
     if (fits()) return;
     t.classList.add('wc-tight');
     if (!fits()) t.classList.add('wc-small');
@@ -1199,20 +1201,27 @@
   let switches = [];
   const switchOn = (id) => !!switches.find((x) => x.id === id)?.on;
   const SW_HEAD = { 'X-Wizard-Request': 'calendar', 'X-Wizard-Switch': '1' };
-  const wideBar = window.matchMedia('(min-width: 640px)');
   const barEl = $('.bar'), barGrow = $('.bar .grow'), statusEl = $('[data-status]'), tabsEl = $('.app > .tabs');
   const statusHome = statusEl.nextElementSibling, tabsHome = tabsEl && tabsEl.nextElementSibling;
-  // Compact top bar (issue 20): the status line joins the header row, and on wide windows so does the view switcher.
+  // Compact top bar (issue 20): the status line joins the header row, and so does the view switcher when the bar has room
+  // for it beside the arrows, a whole title and the buttons (issue 143); otherwise it stays in its own row below.
+  const TABS_ROOM = 700;
+  const barRoom = () => { const cs = getComputedStyle(barEl); return barEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
+  function placeTabs() {
+    if (!tabsEl) return;
+    const inBar = switchOn('compact-header') && barRoom() >= TABS_ROOM;
+    if (inBar === (tabsEl.parentNode === barEl)) return;
+    if (inBar) barEl.insertBefore(tabsEl, barGrow); else if (tabsHome) tabsHome.before(tabsEl); else $('.app').append(tabsEl);
+  }
   function placeChrome() {
     const compact = switchOn('compact-header');
     $('[data-search]').hidden = false;
     document.documentElement.toggleAttribute('data-compact-header', compact);
     if (compact) barEl.insertBefore(statusEl, barGrow); else if (statusEl.parentNode === barEl) statusHome.before(statusEl);
-    if (tabsEl) { if (compact && wideBar.matches) barEl.insertBefore(tabsEl, barGrow); else if (tabsEl.parentNode === barEl) { if (tabsHome) tabsHome.before(tabsEl); else $('.app').append(tabsEl); } }
+    placeTabs(); fitTitle();
     statusEl.title = compact ? statusEl.textContent : '';
     claimPinch();
   }
-  wideBar.addEventListener?.('change', placeChrome);
   async function loadSwitches() {
     const was = JSON.stringify(switches);
     try {
@@ -2180,8 +2189,9 @@
   setInterval(() => { renderTodayBtn(); if (doc && mode !== 'month') renderTime(); }, 60e3);
   // Window resized (phone rotated, window tiled/maximised): refit the hour height.
   new ResizeObserver(() => { if (doc && mode !== 'month' && fitHour() !== HOUR) renderTime(); }).observe($('[data-tbody]'));
-  // The bar's room changes with the window and the presentation (full screen): keep the title whole (issue 86).
-  new ResizeObserver(() => fitTitle()).observe($('.bar'));
+  // The bar's room changes with the window and the presentation (full screen): keep the title whole (issue 86)
+  // and the view switcher where it fits (issue 143).
+  new ResizeObserver(() => { placeTabs(); fitTitle(); }).observe($('.bar'));
   WizardApp.theme.onChange(() => { if (doc) render(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { loadSwitches(); load(false).catch(() => {}); } });
   window.addEventListener('focus', () => { loadSwitches(); });
