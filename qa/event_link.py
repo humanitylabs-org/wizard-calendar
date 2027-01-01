@@ -34,9 +34,9 @@ def titles():
     return {e['title'] for e in server.view('2026-11-01', '2026-11-30', server.live.OWNER)['events'] if e['cal'].startswith('live:google')}
 
 
-def later():
-    clock = server.LIVE.kept.clock() + 120
-    server.LIVE.kept.clock = lambda: clock
+def later(seconds=120):
+    clock = server.LIVE.clock() + seconds
+    server.LIVE.clock = server.LIVE.kept.clock = lambda: clock
 
 
 had = titles()
@@ -57,11 +57,21 @@ check('a source that fails: neither found nor gone', seen['event'] is None and s
 check('another source is not in doubt', server.find_event(new.replace('live:google:me@gmail.com', 'live:microsoft:me@outlook.com'), '2026-11-10')['gone'] is True)
 later()
 check('events stay while the source fails', titles() == had and server.view('2026-11-01', '2026-11-30', server.live.OWNER)['errors'])
+check('an agent never gets kept events', not [e for e in server.view('2026-11-01', '2026-11-30', 'agent:main')['events'] if e['cal'].startswith('live:google')])
+later(3600)
+check('nor the owner after an hour', not titles())
+g.srv.RequestHandlerClass.do_POST = calls
+later()
+check('back when the source is', 'Google dinner' in titles() and had < titles())
+g.srv.RequestHandlerClass.do_POST = lambda h: h.reply(403, {'error': {'code': 'agent_access_denied', 'message': 'No access'}})
+later()
+check('an account that refuses keeps nothing', not titles())
+g.srv.RequestHandlerClass.do_POST = calls
 status = g.srv.RequestHandlerClass.do_GET
 g.srv.RequestHandlerClass.do_GET = lambda h: h.reply(503, {})
+check('the whole app does not answer: not gone', server.find_event(new, '2026-11-10')['gone'] is False)
+g.srv.RequestHandlerClass.do_GET = status
 later()
-check('also when the whole app does not answer', titles() == had and server.find_event(new, '2026-11-10')['gone'] is False)
-g.srv.RequestHandlerClass.do_GET, g.srv.RequestHandlerClass.do_POST = status, calls
 
 seen = server.find_event(new, '2026-11-10')
 check('found in its source, with its calendar', seen['event']['title'] == 'Google dinner' and seen['calendar']['id'] == seen['event']['cal'] and not seen['gone'])

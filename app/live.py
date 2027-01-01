@@ -358,20 +358,19 @@ class Live:
             self._grants_seen(caller)
             return self._window(start, end, caller)
         key = (caller or '', start, end, self._grants_seen(caller))  # never shared between the owner and agents
-        value, stale = self.kept.get(key, lambda: self._keep_lost(self.kept.peek(key), self._window(start, end, caller)), wait)
+        value, stale = self.kept.get(key, lambda: self._keep_lost(self.kept.peek(key), self._window(start, end, caller), caller), wait)
         return dict(value, stale=True) if stale else value
 
-    @staticmethod
-    def _keep_lost(had, new):
-        """An account that could not be read this time keeps the events it had, next to its error: a source that is down for
-        a moment, just as a link makes Calendar read again, must not empty the calendar (wizard-os#2017)."""
-        down = {r['id'] for r in new['status']['sources'] if not r['available']}
-        lost = {e['account'] for e in new['errors']}
-        for row in (had or {}).get('calendars') or []:
-            if row['source'] in down:
-                lost.add(row['id'])
-                new['calendars'].append(row)
-        new['events'] += [e for e in (had or {}).get('events') or [] if e['cal'] in lost]
+    def _keep_lost(self, had, new, caller):
+        """An account that fails for a moment keeps the events it had on the owner's own screen, next to its error, for up
+        to an hour: a link that makes Calendar read again must not empty the calendar (wizard-os#2017). Never for an agent,
+        whose access may have changed, and not when the account itself was refused."""
+        if caller != OWNER or not had:
+            return new
+        since = had.get('failing') or {}
+        new['failing'] = {e['account']: since.get(e['account'], self.clock()) for e in new['errors'] if e.pop('passing', False)}
+        lost = {a for a, at in new['failing'].items() if self.clock() - at < 3600}
+        new['events'] += [e for e in had['events'] if e['cal'] in lost]
         return new
 
     def _window(self, start, end, caller):
@@ -384,7 +383,7 @@ class Live:
             try:
                 events += jobs[x['key']].result()
             except LiveError as error:
-                errors.append({'account': x['key'], 'email': x['email'], **error.as_dict()})
+                errors.append({'account': x['key'], 'email': x['email'], 'passing': error.status >= 500 or error.status == 429, **error.as_dict()})
         choice = {r['id'] for r in status['sources'] if r.get('send_updates')}
         feats = {r['id']: r.get('features') or [] for r in status['sources']}
         calendars = [{'id': x['key'], 'name': x['label'] or x['email'], 'email': x['email'], 'source': x['source'], 'live': True,
