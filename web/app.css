@@ -274,10 +274,9 @@ a { color: var(--violet-2); }
 .wc-layer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(10px + env(safe-area-inset-top)) 12px 10px; border-bottom: 1px solid var(--line); }
 .wc-layer-bar .wz-button { min-height: 40px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line-2); color: var(--ink); font-weight: 600; }
 .wc-frame { flex: 1; width: 100%; border: 0; }
-/* Wizard full screen puts its Exit pill over the top-right corner. Only the desktop shell has that pill (a mouse, or a
-   wide window); a phone shows apps full screen with nothing there, so it keeps the whole bar (issue 86). */
-@media (pointer: fine) { html[data-presentation="immersive"] .bar { padding-right: 170px; } }
-@container wcapp (min-width: 560px) { html[data-presentation="immersive"] .bar { padding-right: 170px; } }
+/* Wide full screen keeps its top-right corner free for an Exit pill. A narrower window needs the whole bar for its
+   arrows and title, and Wizard draws nothing over that corner there (issues 86, 143). */
+@container wcapp (min-width: 640px) { html[data-presentation="immersive"] .bar { padding-right: 170px; } }
 /* Nothing connected yet: only the welcome and Settings. */
 .app.is-empty .tg, .app.is-empty .scroll, .app.is-empty .tabs, .app.is-empty [data-prev], .app.is-empty [data-next-month], .app.is-empty .month, .app.is-empty [data-today-btn], .app.is-empty .wc-go { display: none !important; }
 
@@ -382,6 +381,13 @@ a { color: var(--violet-2); }
 /* Phone width: the four Week arrows abut (no dead space between them), 40 wide x 44 tall, so the title keeps one line. */
 @container wcapp (max-width: 419px) { .wc-go.is-week .nav { min-width: 40px; padding: 0 4px; } }
 @container wcapp (max-width: 379px) { .wc-go.is-week .nav { padding: 0 2px; } .bar > .nav { width: 36px; } }
+/* With a mouse the arrows need no thumb width: a window this narrow gives the room to the title (issue 143). */
+@media (pointer: fine) { @container wcapp (max-width: 379px) { .wc-go.is-week .nav { min-width: 28px; } } }
+/* The title is what gives way in the bar; the buttons never shrink. app.js fitTitle() drops the arrow labels first when
+   labels and title don't both fit (issue 143). */
+.bar > .nav { flex-shrink: 0; }
+.wc-go.is-week.wc-nolabels .nav { padding: 0 6px; }
+.wc-go.is-week.wc-nolabels .nav span:not([hidden]) { display: none; }
 /* Shortest title ("Dec–Jan", "30 Dec"): app.js fitTitle() switches to it whenever the shown title would be cut (issue 86). */
 .wc-go .month .wc-tx { display: none; }
 .wc-go .month.wc-tight .wc-tl, .wc-go .month.wc-tight .wc-ts { display: none; }
@@ -426,19 +432,25 @@ a { color: var(--violet-2); }
   .bar > .nav { width: 40px; }
   .wc-go.is-week .month { font-size: .9375rem; padding: 4px 0; }
 }
+/* Week's four arrows and three buttons on a small phone: 36 px buttons (44 tall) leave the title whole; on the very
+   narrowest the arrows give a little too (issue 143). */
+@container wcapp (max-width: 379px) { .bar > .nav { width: 36px; } }
+@container wcapp (max-width: 343px) { .wc-go.is-week .nav { min-width: 34px; } }
 
 /* ---- Compact top bar (switch compact-header, off by default; issue 20) ----
    One slim row: navigation, date label, status, (wide) view switcher, Today and Settings. */
 html[data-compact-header] .bar { gap: 4px; padding: calc(4px + env(safe-area-inset-top)) 8px 3px; min-width: 0; }
 html[data-compact-header] .bar .grow { display: none; }
-html[data-compact-header] .month { flex: 0 0 auto; font-size: 1rem; padding: 3px 6px; border-radius: 8px; white-space: nowrap; }
+html[data-compact-header] .month { flex: 0 1 auto; font-size: 1rem; padding: 3px 6px; border-radius: 8px; white-space: nowrap; }
 html[data-compact-header] .nav { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 9px; }
+html[data-compact-header] .wc-go .nav { width: auto; }
 html[data-compact-header] .nav svg { width: 16px; height: 16px; }
 html[data-compact-header] .nav.today-btn svg { width: 19px; height: 19px; }
 html[data-compact-header] .nav.today-btn b { font-size: .5625rem; }
 html[data-compact-header] .bar .status { flex: 1 1 0; min-width: 0; margin: 0 0 0 4px; font-size: .71875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html[data-compact-header] .bar .tabs { flex: 0 0 auto; padding: 0; border: 0; background: none; }
 html[data-compact-header] .bar .tabs button { height: 26px; padding: 0 10px; font-size: .8125rem; }
+html[data-compact-header] .bar .tabs button { white-space: nowrap; }
 html[data-compact-header] .tg-head { padding: 0 10px 2px 0; }
 html[data-compact-header] .dhd { padding: 1px 0 2px; }
 html[data-compact-header] .dhd .w { font-size: .625rem; }
