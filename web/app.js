@@ -1675,6 +1675,7 @@
   // read is older than a minute the answer says `stale` and a follow-up (wait=1) brings the new read in a moment later.
   // how: 'fresh' (an account connected or removed) has the box read every source again first.
   let loadSeq = 0;
+  let newRead = null; // the follow-up of a `stale` answer
   async function load(how) {
     const seq = ++loadSeq;
     try {
@@ -1695,7 +1696,7 @@
       if (!sel) sel = todayKey();
       if (!view) view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
       render();
-      if (d.stale && how !== 'wait') load('wait').catch(() => {});
+      if (d.stale && how !== 'wait') newRead = load('wait').catch(() => {});
       else keepCopy(d, from, to);
     } catch (err) {
       if (how === 'wait') return; // the follow-up failed: the last read stays on screen
@@ -2151,16 +2152,24 @@
     try { history.replaceState(null, '', location.pathname + location.search); } catch { /* keep the hash */ }
     return { day, ev };
   }
+  let linkSeq = 0;
   async function openLink(link) {
     if (!link) return;
+    const seq = ++linkSeq;
     if (!doc) await firstLoad.catch(() => {});  // tapped while Calendar was still opening: its first answer picks a day
+    if (seq !== linkSeq) return;  // a newer link was tapped meanwhile
     if (link.day) { sel = link.day; view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; needScroll = true; }
     await load(false).catch(() => {});
-    if (link.ev) openLinkedEvent(link.ev);
+    if (link.ev) await openLinkedEvent(link.ev, seq);
   }
-  // From a link (a reminder, or the agent's tools, wizard-os#2017): an event that is gone says so.
-  function openLinkedEvent(id) {
-    if ((doc?.events || []).some((e) => e.id === id)) openSheet(id); else toast('That event is not in Calendar any more.');
+  // From a link (a reminder, or the agent's tools, wizard-os#2017). One the agent added a moment ago may not be in the last
+  // read Calendar answers with first, so only the new read says an event is gone.
+  async function openLinkedEvent(id, seq) {
+    const there = () => (doc?.events || []).some((e) => e.id === id);
+    if (!there() && doc?.stale) await newRead;
+    if (seq !== linkSeq) return;
+    if (there()) openSheet(id);
+    else toast(!doc || doc.stale || doc.savedCopy ? 'Calendar could not look that event up right now. Tap the link again in a moment.' : 'That event is not in Calendar any more.');
   }
   const startLink = readLink();
   window.addEventListener('hashchange', () => { openLink(readLink()); });
@@ -2177,7 +2186,7 @@
   if (navigator.onLine === false) readCopy().then((c) => { if (!doc) showCopy(c); });
   setTimeout(() => { if (!doc) readCopy().then((c) => { if (!doc) showCopy(c); }); }, 3000);
   const firstLoad = load(false);
-  firstLoad.then(() => { if (startLink?.ev) openLinkedEvent(startLink.ev); }).catch(() => {});
+  firstLoad.catch(() => {}).then(() => { if (startLink?.ev) return openLinkedEvent(startLink.ev, linkSeq); });
   startOffline();
   // Back online (airplane mode off): the live view returns without a reopen; Wizard out of reach: tried every 30 s.
   window.addEventListener('online', () => { load(false).catch(() => {}); });
