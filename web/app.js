@@ -1193,7 +1193,7 @@
     document.querySelector('[data-status]').textContent = 'Wizard core is missing. Follow the standalone setup in README.md.';
     return;
   }
-  const VERSION = '0.3.58';
+  const VERSION = '0.3.59';
   WizardApp.ready({ name: 'Calendar', version: VERSION });
 
   // Owner feature switches (GET/POST api/switches, wizard.app-switches/1). All off by default; the Tracker's Try it
@@ -2160,11 +2160,42 @@
     try { history.replaceState(null, '', location.pathname + location.search); } catch { /* keep the hash */ }
     return { day, ev };
   }
+  let linkSeq = 0;
   async function openLink(link) {
     if (!link) return;
+    const seq = ++linkSeq;
+    if (!doc) await firstLoad.catch(() => {});  // tapped while Calendar was still opening: its first answer picks a day
+    if (seq !== linkSeq) return;  // a newer link was tapped meanwhile
     if (link.day) { sel = link.day; view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; needScroll = true; }
-    if (doc) await load(false).catch(() => {});
-    if (link.ev) openSheet(link.ev);
+    await load(false).catch(() => {});
+    if (link.ev) await openLinkedEvent(link, seq);
+  }
+  // From a link (a reminder, or the agent's tools, wizard-os#2017). The calendar on screen comes from a read up to a
+  // minute old, which may not have an event the agent just added. So that one event is looked up in its own source, and
+  // what is on screen stays. "Gone" is only said when that source answered. No other event stays open in its place.
+  async function openLinkedEvent({ ev: id, day }, seq) {
+    const there = () => (doc?.events || []).some((e) => e.id === id);
+    let found = null;
+    for (let i = 0; i < 3 && !there() && !(doc && found?.event) && !found?.gone; i++) {
+      if (i) await new Promise((f) => setTimeout(f, 500));
+      if (!doc) await load(false).catch(() => {}); // Calendar's first read was cut off as its window opened
+      if (seq !== linkSeq) return;
+      if (there()) break;
+      found = await fetch(`${API.replace(/events$/, 'event')}?id=${encodeURIComponent(id)}${day ? `&day=${day}` : ''}`, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (seq !== linkSeq) return; // a newer link was tapped meanwhile
+    }
+    if (found?.event && doc && !there()) {
+      doc.events.push(found.event);
+      if (found.calendar && !doc.calendars.some((c) => c.id === found.calendar.id)) doc.calendars.push(found.calendar);
+      render();
+      load('wait').catch(() => {}); // the whole calendar catches up behind the open event
+    }
+    if (there()) return openSheet(id);
+    const why = found?.gone ? 'That event is not in Calendar any more.' : 'Calendar could not look that event up right now. Tap the link again in a moment.';
+    if (!sheetOpen) return toast(why);
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Event not found</h2><p class="note" data-link-gone role="status"></p>`; // in the open sheet: closing it would step back
+    $('[data-link-gone]').textContent = why;
   }
   const startLink = readLink();
   window.addEventListener('hashchange', () => { openLink(readLink()); });
@@ -2180,7 +2211,8 @@
   // answer in 3 s it shows until the answer comes, which then replaces it.
   if (navigator.onLine === false) readCopy().then((c) => { if (!doc) showCopy(c); });
   setTimeout(() => { if (!doc) readCopy().then((c) => { if (!doc) showCopy(c); }); }, 3000);
-  load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
+  const firstLoad = load(false);
+  firstLoad.catch(() => {}).then(() => { if (startLink?.ev) return openLinkedEvent(startLink, 0); });
   startOffline();
   // Back online (airplane mode off): the live view returns without a reopen; Wizard out of reach: tried every 30 s.
   window.addEventListener('online', () => { load(false).catch(() => {}); });

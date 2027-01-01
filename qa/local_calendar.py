@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 checks = []
@@ -195,9 +196,23 @@ try:
                                                  'repeat_until': '2026-11-26', 'location': 'Music school'})
     assert not err and out['created'], out
     piano = [e for e in box.events()['events'] if e['title'] == 'Piano lesson']
+    # wizard-os#2017: each answer's item_link names the event as the page knows it, on its own day
+    place = lambda day, pid: '/wizard-os-home/?open=wizard-calendar&page=' + quote('#' + urlencode({'event': pid, 'day': day}), safe='')
+    assert out['item_link'] == place('2026-11-05', piano[0]['id']), out
     assert [e['start'][:10] for e in piano] == ['2026-11-05', '2026-11-12', '2026-11-19', '2026-11-26'] and all(e['live']['by_agent'] for e in piano), piano
     err, out = box.tool('local_calendar_update', {'id': piano[1]['live']['id'], 'title': 'Piano (recital)'})
     assert not err and out['scope'] == 'one', out
+    assert out['item_link'] == place('2026-11-12', piano[1]['id']), out
+    err, out = box.tool('local_calendar_update', {'id': piano[2]['live']['id'], 'start': '2026-11-20T17:00', 'end': '2026-11-20T18:00'})
+    assert not err and out['item_link'] == place('2026-11-20', piano[2]['id']), out
+    err, out = box.tool('local_calendar_update', {'id': piano[2]['live']['id'], 'start': '2026-11-19T17:00', 'end': '2026-11-19T18:00'})
+    assert not err, out
+    err, out = box.tool('local_calendar_list', {'from': '2026-11-01', 'to': '2026-12-01'})
+    assert not err and {e['item_link'] for e in out['events'] if e['title'].startswith('Piano')} >= {place('2026-11-05', piano[0]['id']), place('2026-11-26', piano[3]['id'])}, out
+    err, out = box.tool('local_calendar_create', {'title': 'Never', 'start': '2026-11-05T17:00', 'repeat': 'weekly', 'repeat_until': '2026-11-01'})
+    assert not err and out['created'] and 'item_link' not in out, 'saved, with no day to open: %s' % out
+    err, out = box.tool('local_calendar_delete', {'id': out['id']})
+    assert not err, out
     err, out = box.tool('local_calendar_delete', {'id': piano[3]['live']['id']})
     assert not err, out
     assert [e['title'] for e in box.events()['events'] if e['title'].startswith('Piano')] == ['Piano lesson', 'Piano (recital)', 'Piano lesson']

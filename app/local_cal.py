@@ -385,6 +385,24 @@ class Local:
                 'location': rec.get('location', ''), 'description': rec.get('description', ''),
                 'repeat': _repeat_name(rec.get('rrule') or ''), 'rrule': rec.get('rrule') or ''}
 
+    def where(self, event_id):
+        """(the view's id, the day) of one stored event, for a link that opens it; a series gives its first repeat.
+        None when it is not there (any more)."""
+        uid, occ = self._ids(event_id)
+        rec = next((r for r in self.doc()['events'] if r['uid'] == uid), None)
+        if not rec:
+            return None
+        start = (rec.get('overrides', {}).get(occ) or {}).get('start') or _occ_wall(occ, rec) if occ else rec['start']
+        day, zone = dt.date.fromisoformat(start[:10]), ZoneInfo(self.tz)
+        first = dt.datetime.combine(day - dt.timedelta(days=1), dt.time(), zone)
+        last = dt.datetime.combine(day + dt.timedelta(days=3 if occ else 400), dt.time(), zone)
+        for key, s, _, _ in self._occurrences(rec, first, last):
+            if occ and rec.get('rrule') and key != occ:
+                continue
+            lid = f'{uid}|{key}' if rec.get('rrule') else uid
+            return f'local:{lid}', (s.astimezone(zone).date() if isinstance(s, dt.datetime) else s).isoformat()
+        return None
+
     # ---------- .ics ----------
     def import_ics(self, payload):
         if isinstance(payload, str):

@@ -168,16 +168,19 @@ class Connected:
                         'link': _https(e.get('html_link')), 'meet': _https(e.get('meet')), 'readOnly': SOURCE})
         return out, value.get('truncated') is True
 
-    def window(self, start, end, skip_emails=(), wait=True, skip_microsoft=()):
+    def window(self, start, end, skip_emails=(), wait=True, skip_microsoft=(), again=False):
         """Calendars and events for [start, end) (dates). Accounts also connected through the Google app (skip_emails)
         are left out, so an account connected both ways shows once, from the source that can change it; a Microsoft
         account (provider 'microsoft') likewise when it is in the Microsoft app (skip_microsoft). wait=False
-        may answer from an older read at once, marked 'stale', while Connected accounts is read again (issue 108)."""
+        may answer from an older read at once, marked 'stale', while Connected accounts is read again (issue 108).
+        again=True reads it now, beside what is kept."""
         empty = {'calendars': [], 'events': [], 'errors': []}
         link = self.link()
         if not link or not (isinstance(start, str) and DATE.match(start) and isinstance(end, str) and DATE.match(end)):
             return empty
         skip = {('google', str(x).lower()) for x in skip_emails} | {('microsoft', str(x).lower()) for x in skip_microsoft}
+        if again:
+            return self._window(link, start, end, skip)
         key = (start, end, tuple(sorted(skip)))
         value, stale = self.kept.get(key, lambda: self._window(link, start, end, skip), wait)
         return dict(value, stale=True) if stale else value
