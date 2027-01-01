@@ -2176,8 +2176,11 @@
   async function openLinkedEvent({ ev: id, day }, seq) {
     const there = () => (doc?.events || []).some((e) => e.id === id);
     let found = null;
-    for (let i = 0; i < 3 && !there() && !found?.event && !found?.gone; i++) {
+    for (let i = 0; i < 3 && !there() && !(doc && found?.event) && !found?.gone; i++) {
       if (i) await new Promise((f) => setTimeout(f, 500));
+      if (!doc) await load(false).catch(() => {}); // Calendar's first read was cut off as its window opened
+      if (seq !== linkSeq) return;
+      if (there()) break;
       found = await fetch(`${API.replace(/events$/, 'event')}?id=${encodeURIComponent(id)}${day ? `&day=${day}` : ''}`, { cache: 'no-store', credentials: 'same-origin', headers: { 'X-Wizard-Request': 'calendar' } })
         .then((r) => (r.ok ? r.json() : null)).catch(() => null);
       if (seq !== linkSeq) return; // a newer link was tapped meanwhile
