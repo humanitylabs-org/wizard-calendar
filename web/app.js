@@ -1675,7 +1675,6 @@
   // read is older than a minute the answer says `stale` and a follow-up (wait=1) brings the new read in a moment later.
   // how: 'fresh' (an account connected or removed) has the box read every source again first.
   let loadSeq = 0;
-  let newRead = null; // the follow-up of a `stale` answer
   async function load(how) {
     const seq = ++loadSeq;
     try {
@@ -1696,7 +1695,7 @@
       if (!sel) sel = todayKey();
       if (!view) view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1];
       render();
-      if (d.stale && how !== 'wait') newRead = load('wait').catch(() => {});
+      if (d.stale && how !== 'wait') load('wait').catch(() => {});
       else keepCopy(d, from, to);
     } catch (err) {
       if (how === 'wait') return; // the follow-up failed: the last read stays on screen
@@ -2162,14 +2161,24 @@
     await load(false).catch(() => {});
     if (link.ev) await openLinkedEvent(link.ev, seq);
   }
-  // From a link (a reminder, or the agent's tools, wizard-os#2017). One the agent added a moment ago may not be in the last
-  // read Calendar answers with first, so only the new read says an event is gone.
+  // From a link (a reminder, or the agent's tools, wizard-os#2017). Calendar answers first from a read up to a minute
+  // old, which may not have an event the agent just added, and another load may replace this one's: only a new read of
+  // every source, one that reached the screen, says an event is gone. Another event never stays open in its place.
   async function openLinkedEvent(id, seq) {
     const there = () => (doc?.events || []).some((e) => e.id === id);
-    if (!there() && doc?.stale) await newRead;
+    let read = false;
+    for (let i = 0; i < 4 && !there() && !read; i++) {
+      const at = loadSeq + 1;
+      read = await load('fresh').then(() => at === loadSeq && !doc?.stale && !doc?.savedCopy, () => false);
+      if (seq !== linkSeq) return; // a newer link was tapped meanwhile
+      if (!read && !there()) await new Promise((f) => setTimeout(f, 300));
+    }
     if (seq !== linkSeq) return;
-    if (there()) openSheet(id);
-    else toast(!doc || doc.stale || doc.savedCopy ? 'Calendar could not look that event up right now. Tap the link again in a moment.' : 'That event is not in Calendar any more.');
+    if (there()) return openSheet(id);
+    const why = read ? 'That event is not in Calendar any more.' : 'Calendar could not look that event up right now. Tap the link again in a moment.';
+    if (!sheetOpen) return toast(why);
+    $('[data-sheet]').innerHTML = `${SHEET_TOP}<h2>Event not found</h2><p class="note" data-link-gone role="status"></p>`; // in the open sheet: closing it would step back
+    $('[data-link-gone]').textContent = why;
   }
   const startLink = readLink();
   window.addEventListener('hashchange', () => { openLink(readLink()); });

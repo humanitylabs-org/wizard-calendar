@@ -1,7 +1,8 @@
 /* wizard-os#2017: a link from the agent's tools opens exactly that event, on a phone and on a desktop:
  * - every event in calendar_events has an item_link; its place opens the event's own sheet, cold and while Calendar is open.
  * - each repeat opens its own day; the address loses the link once read.
- * - an event the agent added a moment ago, missing from the stale answer Calendar gives first, opens when the new read is in.
+ * - an event the agent added a moment ago, missing from the answer Calendar gives first, opens when the new read is in;
+ *   also when another load (Wizard refreshes an app it brings to the front) replaces the link's own.
  * - one that is gone, and one that can't be looked up now, each say so.
  * Run against app/server.py with CALENDAR_LIVE=off CALENDAR_DEV_MODE=loopback-single-owner, WIZARD_CORE_DIR=<wizard-ux>/web/core:
  *   CALENDAR_URL=http://127.0.0.1:<port> node qa/item_links.cjs */
@@ -23,9 +24,9 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const browser = await chromium.launch(browserPath ? {executablePath: browserPath} : {}), errors = [], checks = [];
   for (const [name, options] of [['phone', {viewport: {width: 412, height: 860}, hasTouch: true, isMobile: true}], ['desktop', {viewport: {width: 1440, height: 900}}]]) {
     const context = await browser.newContext(options), page = await context.newPage(); page.on('pageerror', (e) => errors.push(String(e)));
-    const title = () => page.locator('[data-sheet] h2'), tap = (place) => page.evaluate((p) => { location.hash = p; }, place);
+    const title = () => page.locator('[data-sheet] h2'), tap = (place) => page.evaluate((p) => { history.replaceState(history.state, '', p); dispatchEvent(new HashChangeEvent('hashchange')); }, place); // a new place for the open app, without the standalone page's Back guard
     const opened = async (want) => { await page.waitForFunction((w) => document.querySelector('[data-sheet]:not([hidden]) h2')?.textContent.includes(w), want, {timeout: 8000}); assert.equal(await title().count(), 1); };
-    const said = (re) => page.waitForFunction((s) => new RegExp(s).test(document.body.innerText), re.source, {timeout: 8000});
+    const said = (re) => page.waitForFunction((s) => new RegExp(s).test(document.body?.innerText), re.source, {timeout: 8000});
     await page.goto(base + '/?cold' + one); await opened('Dentist');
     assert.equal(await page.evaluate(() => location.hash), '', 'dropped once read');
     await tap(third); await opened('Weekly call');
@@ -36,20 +37,25 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     // Added a moment ago: the first answer is the last read (stale) without it; the follow-up (wait=1) has it.
     const fresh = await tool('local_calendar_create', {title: 'Just added', start: day(5) + 'T09:00', end: day(5) + 'T10:00'}), place = placeOf(fresh.item_link);
     const id = new URLSearchParams(place.slice(1)).get('event');
-    let mode = 'late'; // late: the new read brings it; down: no answer for it
+    let mode = 'late'; // late: only a new read of every source (fresh=1) brings it; down: no answer for it
     await page.route((u) => u.searchParams.has('from') && u.searchParams.has('to'), async (r) => {
-      const wait = new URL(r.request().url()).searchParams.get('wait');
+      const wait = new URL(r.request().url()).searchParams.get('fresh');
       if (wait && mode === 'down') return r.abort();
       if (wait) { await new Promise((f) => setTimeout(f, 700)); return r.continue(); }
-      const res = await r.fetch(), body = await res.json(); return r.fulfill({response: res, json: {...body, stale: true, events: body.events.filter((e) => e.id !== id)}});
+      const res = await r.fetch(), body = await res.json(); return r.fulfill({response: res, json: {...body, stale: false, events: body.events.filter((e) => e.id !== id && e.title !== 'Not seen yet')}});
     });
-    await tap(place); await opened('Just added');
+    await tap(third); await opened('Weekly call');
+    await tap(place); await page.waitForTimeout(350); await page.evaluate(() => dispatchEvent(new Event('online'))); // another load replaces the link's
+    await opened('Just added');
     assert.ok(!/not in Calendar any more/.test(await page.evaluate(() => document.body.innerText)));
     await page.goto(base + '/?again' + place); await opened('Just added'); checks.push(name + ': an event added a moment ago');
-    mode = 'down'; await page.goto(base + '/?down' + place); await said(/could not look that event up/); await page.unroute(() => true).catch(() => {});
+    mode = 'down'; const unseen = await tool('local_calendar_create', {title: 'Not seen yet', start: day(6) + 'T09:00'});
+    await page.goto(base + '/?down' + placeOf(unseen.item_link)); await said(/could not look that event up/); await page.unroute(() => true).catch(() => {});
     await page.unrouteAll(); await page.goto(base + '/?gone'); await page.waitForTimeout(500);
-    await tap('#event=local%3A000000000000000000000000&day=' + day(1)); await said(/not in Calendar any more/); checks.push(name + ': gone and out of reach say so');
-    await tool('local_calendar_delete', {id: fresh.id}); await context.close();
+    await tap(third); await opened('Weekly call');
+    await tap('#event=local%3A000000000000000000000000&day=' + day(1)); await said(/not in Calendar any more/);
+    assert.equal(await title().innerText(), 'Event not found', 'no other event stays open in its place'); checks.push(name + ': gone and out of reach say so');
+    for (const e of [fresh, unseen]) await tool('local_calendar_delete', {id: e.id}); await context.close();
   }
   await browser.close(); assert.deepEqual(errors, []); console.log('PASS ' + checks.join('\nPASS '));
 })().catch((e) => { console.error(e); process.exit(1); });
