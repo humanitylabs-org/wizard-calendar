@@ -42,6 +42,18 @@ class Fresh:
             return hit[1], True
         return future.result(), False
 
+    def peek(self, key):
+        """The kept answer as it is, None when there is none (or it is too old to show)."""
+        with self.lock:
+            hit = self.kept.get(key)
+            return hit[1] if hit and self.clock() - hit[0] < self.stale else None
+
+    def age(self):
+        """Something new was seen: each kept answer still shows at once, but is read again on the next ask."""
+        with self.lock:
+            old = self.clock() - self.ttl
+            self.kept = {k: (min(at, old), v) for k, (at, v) in self.kept.items()}
+
     def _read(self, key, read, future, gen):
         try:
             value = read()

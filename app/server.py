@@ -63,7 +63,7 @@ WEB = {'index.html', 'app.js', 'app.css', 'icon.svg', 'connect.js', 'settings.js
 # `Sec-Fetch-Site: cross-site` and no Referer; refusing that left Calendar stuck on "Loading calendar…".
 # They hold no owner data, so any trusted Host may load them from any frame; everything else keeps the same-site rule.
 PAGE_FILES = WEB - {'index.html'}
-VERSION = '0.3.58'
+VERSION = '0.3.59'
 # Issue 134: Calendar opens with no connection (a home-screen pin, wizard.md home_screen.offline). sw.js is the shared
 # wizard-ux WizOffline worker (web/offline-sw.js, vendored byte for byte with web/offline-kit.js) with this config: the
 # page files it keeps, plus the Wizard's shared files the page loads (network first, the last copy kept). Its version
@@ -786,6 +786,32 @@ def view(start=None, end=None, caller=None, suggest=True, wait=True):
     )
 
 
+def find_event(event_id, day=None):
+    """One event for the owner's page, read from its own source now (wizard-os#2017): a link may name one that the page's
+    last read does not have. `gone` is only true when that source answered and does not have it. What is kept stays kept."""
+    first, last = _live_range()
+    if day:
+        at = dt.date.fromisoformat(day)
+        first, last = (at - dt.timedelta(days=1)).isoformat(), (at + dt.timedelta(days=2)).isoformat()
+    kept, account = None, event_id.split('|')[0]
+    if account.startswith('live:') and LIVE is not None:
+        seen, kept = LIVE.window(first, last, live.OWNER, again=True), LIVE.kept
+        status = seen['status']
+        off = {a['key'] for a in status['needs_attention']} | {e['account'] for e in seen['errors']}
+        sure = account not in off and all(s['available'] for s in status['sources'] if s['id'] == account.split(':')[1])
+    elif account.startswith('ca:') and CONNECTED is not None:
+        seen, kept = CONNECTED.window(first, last, again=True), CONNECTED.kept
+        sure = not seen['errors']
+    else:  # on this Wizard, a private iCal link or the snapshot: all read from this Wizard
+        seen = view(first, last, live.OWNER, suggest=False, wait=False)
+        sure = not seen['errors'] or account.startswith('local:')
+    event = next((e for e in seen['events'] if e['id'] == event_id), None)
+    if event and kept is not None:
+        kept.age()
+    return {'event': event, 'calendar': next((c for c in seen['calendars'] if event and c['id'] == event['cal']), None),
+            'gone': not event and sure}
+
+
 # Reminders before events (wizard-os#1198, on for everyone): read as the owner, like the owner's own page.
 REMINDERS = reminders.Reminders(DATA, lambda first, last: view(first, last, live.OWNER, suggest=False)['events'],
                                 tz, log=lambda m: print(m, file=sys.stderr, flush=True))
@@ -901,7 +927,7 @@ def with_place(answer, *ids):
     """The answer to a create or a change with the event's `item_link`, by the first of `ids` Calendar still has."""
     try:
         at = next(filter(None, map(LOCAL.where, ids)), None)
-    except (ValueError, TypeError, live.LiveError):
+    except (ValueError, TypeError, OverflowError, live.LiveError):
         at = None  # the change is saved: a link that can't be made never turns it into an error
     return {**answer, 'item_link': event_link(*at)} if at else answer
 
@@ -1172,6 +1198,19 @@ class Handler(BaseHTTPRequestHandler):
                                          wait=not owner or fresh or query.get('wait') == '1'))
             except live.LiveError as exc:
                 return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
+        if path == '/api/event':
+            if not self.owner():
+                return self.respond({'error': 'Only your own Calendar page can look up an event.', 'code': 'owner_only'}, 403)
+            query = parse_qs(urlsplit(self.path).query)
+            event_id, day = query.get('id', [''])[0], query.get('day', [''])[0]
+            try:
+                if not event_id or len(event_id) > 2000:
+                    raise ValueError
+                return self.respond(find_event(event_id, day))
+            except live.LiveError as exc:
+                return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
+            except (ValueError, OverflowError):
+                return self.respond({'error': 'Name an event and its day (YYYY-MM-DD).', 'code': 'invalid_query'}, 400)
         if path == '/api/search':
             if not self.owner():
                 return self.respond({'error': 'Only your own Calendar page can search.', 'code': 'owner_only'}, 403)

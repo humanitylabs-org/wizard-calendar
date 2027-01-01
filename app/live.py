@@ -343,19 +343,36 @@ class Live:
                      'by_agent': e.get('by_agent') is True},
         }
 
-    def window(self, start, end, caller=None, wait=True):
+    def window(self, start, end, caller=None, wait=True, again=False):
         """Events for [start, end) (dates) from every connected calendar, with the sources' status; kept a minute
         (owner and agents apart). wait=False (the owner's page opening) may answer from an older read at once, marked
-        'stale', while the sources are read again in the background (issue 108)."""
+        'stale', while the sources are read again in the background (issue 108). again=True reads the sources now,
+        beside what is kept."""
         for v in (start, end):
             if not isinstance(v, str) or not DATE.match(v):
                 raise LiveError(400, 'invalid_range', 'from and to must be dates.')
         a, b = dt.date.fromisoformat(start), dt.date.fromisoformat(end)
         if b <= a or (b - a).days > MAX_SPAN_DAYS:
             raise LiveError(400, 'invalid_range', 'Ask for at most a year at a time.')
+        if again:
+            self._grants_seen(caller)
+            return self._window(start, end, caller)
         key = (caller or '', start, end, self._grants_seen(caller))  # never shared between the owner and agents
-        value, stale = self.kept.get(key, lambda: self._window(start, end, caller), wait)
+        value, stale = self.kept.get(key, lambda: self._keep_lost(self.kept.peek(key), self._window(start, end, caller)), wait)
         return dict(value, stale=True) if stale else value
+
+    @staticmethod
+    def _keep_lost(had, new):
+        """An account that could not be read this time keeps the events it had, next to its error: a source that is down for
+        a moment, just as a link makes Calendar read again, must not empty the calendar (wizard-os#2017)."""
+        down = {r['id'] for r in new['status']['sources'] if not r['available']}
+        lost = {e['account'] for e in new['errors']}
+        for row in (had or {}).get('calendars') or []:
+            if row['source'] in down:
+                lost.add(row['id'])
+                new['calendars'].append(row)
+        new['events'] += [e for e in (had or {}).get('events') or [] if e['cal'] in lost]
+        return new
 
     def _window(self, start, end, caller):
         status = self.status(caller)

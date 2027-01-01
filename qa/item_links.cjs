@@ -34,14 +34,12 @@ const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     assert.match(await page.locator('[data-sheet]').innerText(), new RegExp('\\b' + shown + '\\b'), 'the third repeat, on its own day');
     checks.push(name + ': cold, and while another event is open');
 
-    // Added a moment ago: the first answer is the last read (stale) without it; the follow-up (wait=1) has it.
+    // Added a moment ago: the calendar's own answer is the last read, without it.
     const fresh = await tool('local_calendar_create', {title: 'Just added', start: day(5) + 'T09:00', end: day(5) + 'T10:00'}), place = placeOf(fresh.item_link);
     const id = new URLSearchParams(place.slice(1)).get('event');
-    let mode = 'late'; // late: only a new read of every source (fresh=1) brings it; down: no answer for it
-    await page.route((u) => u.searchParams.has('from') && u.searchParams.has('to'), async (r) => {
-      const wait = new URL(r.request().url()).searchParams.get('fresh');
-      if (wait && mode === 'down') return r.abort();
-      if (wait) { await new Promise((f) => setTimeout(f, 700)); return r.continue(); }
+    let mode = 'late'; // late: only the look-up of that one event has it; down: no answer for it
+    await page.route((u) => u.pathname.endsWith('/api/event') || u.searchParams.has('from'), async (r) => {
+      if (new URL(r.request().url()).pathname.endsWith('/api/event')) { if (mode === 'down') return r.abort(); await new Promise((f) => setTimeout(f, 700)); return r.continue(); }
       const res = await r.fetch(), body = await res.json(); return r.fulfill({response: res, json: {...body, stale: false, events: body.events.filter((e) => e.id !== id && e.title !== 'Not seen yet')}});
     });
     await tap(third); await opened('Weekly call');

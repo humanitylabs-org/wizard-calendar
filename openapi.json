@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Wizard Calendar API",
-    "version": "0.3.58"
+    "version": "0.3.59"
   },
   "paths": {
     "/healthz": {
@@ -280,6 +280,20 @@
           },
           "403": {
             "description": "Not the owner's page"
+          }
+        }
+      }
+    },
+    "/api/event": {
+      "get": {
+        "summary": "One event, read from its own source now (owner only): `event` with its `calendar`, or `gone` when that source answered without it",
+        "parameters": [
+          {"name": "id", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "day", "in": "query", "schema": {"type": "string", "format": "date"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "The event, gone, or neither when its source could not be read"
           }
         }
       }
