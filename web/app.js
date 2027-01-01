@@ -1191,7 +1191,7 @@
     document.querySelector('[data-status]').textContent = 'Wizard core is missing. Follow the standalone setup in README.md.';
     return;
   }
-  const VERSION = '0.3.57';
+  const VERSION = '0.3.58';
   WizardApp.ready({ name: 'Calendar', version: VERSION });
 
   // Owner feature switches (GET/POST api/switches, wizard.app-switches/1). All off by default; the Tracker's Try it
@@ -2153,9 +2153,14 @@
   }
   async function openLink(link) {
     if (!link) return;
+    if (!doc) await firstLoad.catch(() => {});  // tapped while Calendar was still opening: its first answer picks a day
     if (link.day) { sel = link.day; view = [+sel.slice(0, 4), +sel.slice(5, 7) - 1]; needScroll = true; }
-    if (doc) await load(false).catch(() => {});
-    if (link.ev) openSheet(link.ev);
+    await load(false).catch(() => {});
+    if (link.ev) openLinkedEvent(link.ev);
+  }
+  // From a link (a reminder, or the agent's tools, wizard-os#2017): an event that is gone says so.
+  function openLinkedEvent(id) {
+    if ((doc?.events || []).some((e) => e.id === id)) openSheet(id); else toast('That event is not in Calendar any more.');
   }
   const startLink = readLink();
   window.addEventListener('hashchange', () => { openLink(readLink()); });
@@ -2171,7 +2176,8 @@
   // answer in 3 s it shows until the answer comes, which then replaces it.
   if (navigator.onLine === false) readCopy().then((c) => { if (!doc) showCopy(c); });
   setTimeout(() => { if (!doc) readCopy().then((c) => { if (!doc) showCopy(c); }); }, 3000);
-  load(false).then(() => { if (startLink?.ev) openSheet(startLink.ev); }).catch(() => {});
+  const firstLoad = load(false);
+  firstLoad.then(() => { if (startLink?.ev) openLinkedEvent(startLink.ev); }).catch(() => {});
   startOffline();
   // Back online (airplane mode off): the live view returns without a reopen; Wizard out of reach: tried every 30 s.
   window.addEventListener('online', () => { load(false).catch(() => {}); });

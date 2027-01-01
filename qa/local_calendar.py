@@ -203,6 +203,9 @@ try:
     assert [e['title'] for e in box.events()['events'] if e['title'].startswith('Piano')] == ['Piano lesson', 'Piano (recital)', 'Piano lesson']
     err, out = box.tool('calendar_events')
     assert not err and any(e['title'] == 'Piano (recital)' for e in out['events']), out
+    links = {e['id']: e['link'] for e in out['events'] if e['cal'] == 'local'}
+    assert links and all(l.startswith('/wizard-os-home/?open=wizard-calendar&page=%23event%3D') and ' ' not in l for l in links.values()), links
+    assert len(set(links.values())) == len(links), 'each repeat opens its own day'
     checks.append('agent at Can edit: creates a repeating event (shown "by your agent"), changes one repeat, deletes one; calendar_events includes them')
 
     status, out = box.call('POST', '/api/local/agent-access', {'level': 'no_access'})
