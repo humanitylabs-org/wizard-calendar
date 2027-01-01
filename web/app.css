@@ -432,10 +432,10 @@ a { color: var(--violet-2); }
   .bar > .nav { width: 40px; }
   .wc-go.is-week .month { font-size: .9375rem; padding: 4px 0; }
 }
-/* Week's four arrows and three buttons on a small phone: 36 px buttons (44 tall) leave the title whole; on the very
-   narrowest the arrows give a little too (issue 143). */
+/* Week's four arrows and three buttons on a small phone: 36 px buttons (44 tall) leave the title whole. On the very
+   narrowest the Today button steps aside in Week, where a tap on the title goes to today as well (issue 143). */
 @container wcapp (max-width: 379px) { .bar > .nav { width: 36px; } }
-@container wcapp (max-width: 343px) { .wc-go.is-week .nav { min-width: 34px; } }
+@media (pointer: coarse) { @container wcapp (max-width: 343px) { .wc-go.is-week ~ .today-btn { display: none; } } }
 
 /* ---- Compact top bar (switch compact-header, off by default; issue 20) ----
    One slim row: navigation, date label, status, (wide) view switcher, Today and Settings. */

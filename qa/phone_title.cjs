@@ -2,7 +2,7 @@
  * On a touch phone (coarse pointer, 412 px and other common widths) the bar is `[« ‹ title › »] [Today] [Settings]`.
  * In every view (Day, 3 Day, Week, Month), also on a week that spans two months and a year, the title:
  * - shows its whole text on one line (not cut, not squeezed to a sliver);
- * - leaves every arrow at least 40 px wide (34 under 344 px) and 44 px tall, and Today/Settings at 44 x 44 (36 at <380 px);
+ * - leaves every arrow at least 40 px wide and 44 px tall, and Today/Settings at 44 x 44 (36 at <380 px);
  * - keeps the bar on one row (no button wraps or spills past the right edge).
  * Checked in the dark and the light colour scheme, as a plain window and full screen the way the WizardOS phone app
  * shows apps (data-presentation="immersive": the bar must not keep room for the desktop's Exit pill on a phone).
@@ -59,7 +59,7 @@ const MODES = ['day', '3day', 'week', 'month'];
       ok(m.textW <= m.room + 0.01, `title cut: needs ${m.textW.toFixed(2)}px, has ${m.room.toFixed(2)}px`);
       ok(m.title.w >= 24, `title only ${m.title.w.toFixed(1)}px wide`);
       ok(m.title.h <= 48, `title wraps (${m.title.h}px tall)`);
-      for (const a of m.arrows) ok(a.w >= (width < 344 ? 34 : 40) - 0.5 && a.h >= 44 - 0.5, `arrow ${a.w.toFixed(1)}x${a.h.toFixed(1)}`);
+      for (const a of m.arrows) ok(a.w >= 40 - 0.5 && a.h >= 44 - 0.5, `arrow ${a.w.toFixed(1)}x${a.h.toFixed(1)}`);
       const min = width < 380 ? 36 : 44;
       for (const b of m.barBtns) ok(b.w >= min - 0.5 && b.h >= 44 - 0.5, `bar button ${b.w.toFixed(1)}x${b.h.toFixed(1)}`);
       const all = [...m.arrows, ...m.barBtns, m.title];
