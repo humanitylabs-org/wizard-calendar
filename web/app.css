@@ -512,6 +512,17 @@ html[data-compact-header] .dhd .w { font-size: .625rem; }
 @media (max-width: 559px) {
   html[data-wc-wizard-tabs] .sheet { padding-bottom: calc(22px + 76px + env(safe-area-inset-bottom)); }
 }
+/* With the keyboard up the window is only a strip (issue 147). The form then takes all of it and its button row scrolls
+   with the form, where it sat on the field you type in. At any height a field scrolled into view stops clear of the
+   sheet's top, the sticking button row and Wizard's floating view bar. */
+.sheet { --under: 0px; scroll-padding: 48px 0 calc(8px + var(--under)); }
+.sheet:has(> .ev-form) { scroll-padding-bottom: calc(96px + var(--under) + env(safe-area-inset-bottom)); }
+@media (max-width: 559px) { html[data-wc-wizard-tabs] .sheet { --under: 68px; } }
+@media (max-height: 420px) {
+  .sheet { max-height: 100dvh; }
+  .sheet:has(> .ev-form) { scroll-padding-bottom: calc(8px + var(--under)); }
+  .ev-form > .live-acts { position: static; }
+}
 
 /* Edit like Google Calendar (issue 111, on for everyone): guests with answers, guest chips, search. */
 .sheet .wc-guests { list-style: none; margin: 0; padding: 0; white-space: normal; }
