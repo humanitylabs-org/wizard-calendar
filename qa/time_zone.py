@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Changing the owner's time zone from Calendar (issue 139, switch time-zone).
+"""Changing the owner's time zone from Calendar (issue 139).
 
 python3 qa/time_zone.py
 
@@ -47,13 +47,13 @@ class Service(BaseHTTPRequestHandler):
 
 
 class Calendar:
-    def __init__(self, tmp, token='', on=True):
+    def __init__(self, tmp, token=''):
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             self.base = f'http://127.0.0.1:{s.getsockname()[1]}'
         self.data = Path(tmp) / 'data'
         self.data.mkdir(parents=True, exist_ok=True)
-        (self.data / 'switches.json').write_text(json.dumps({'time-zone': on}))
+        (self.data / 'switches.json').write_text(json.dumps({'time-zone': False}))  # the removed switch's stored value
         self.clock = Path(tmp) / 'wizard' / 'owner-clock.json'
         self.clock.parent.mkdir(exist_ok=True)
         env = {**os.environ, 'PORT': self.base.rsplit(':', 1)[1], 'DATA_DIR': str(self.data), 'CALENDAR_LIVE': 'off', 'CALENDAR_TIMEZONE': BKK,
@@ -133,9 +133,8 @@ with tempfile.TemporaryDirectory() as tmp, Calendar(tmp, 'calendar-token') as ca
         check(cal.pick(LON), want, f'the Wizard answers {answer[0]}: {want[1]}')
     refuse.clear()
     check(cal.zone(), NYC, 'and the zone stays')
-    (cal.data / 'switches.json').write_text('{}')
-    check((cal.pick(LON), 'calendar_time_zone' in json.dumps(cal.rpc('tools/list', {})), 'error' in cal.rpc('tools/call', {'name': 'calendar_time_zone', 'arguments': {}})),
-          ((404, 'switch_off'), False, True), 'switch off: no picker route and no tool')
+    check(('calendar_time_zone' in json.dumps(cal.rpc('tools/list', {})), 'time-zone' in json.dumps(cal.call('/api/switches')),
+           json.loads((cal.data / 'switches.json').read_text())), (True, False, {}), 'on for everyone: the tool, no switch, its stored off dropped')
 
 with tempfile.TemporaryDirectory() as tmp:
     with Calendar(tmp) as cal:

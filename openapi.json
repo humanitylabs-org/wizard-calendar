@@ -516,7 +516,7 @@
     },
     "/api/time-zone": {
       "post": {
-        "summary": "Set the owner's time zone for the whole Wizard (issue 139): {timeZone: IANA name}. Owner page only, while the time-zone switch is on.",
+        "summary": "Set the owner's time zone for the whole Wizard (issue 139): {timeZone: IANA name}. Owner page only.",
         "responses": {
           "200": {
             "description": "time_zone, and the date and time there now"
