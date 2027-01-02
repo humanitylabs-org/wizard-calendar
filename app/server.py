@@ -1045,9 +1045,8 @@ class Handler(BaseHTTPRequestHandler):
         """The agent the gateway names with its key, or None after answering the refusal (wizard-os#2076)."""
         try:
             found = CALLERS.resolve(self.headers)
-            if found.startswith('app:'):
-                raise agent_levels.Refused(403, 'agents_only', 'Calendar answers agents here, not other apps.')
-            return found
+            # Another app for the owner: what the main agent may, never more.
+            return agent_levels.Agent.named('main') if found.startswith('app:') else found
         except agent_levels.Refused as refused:
             self.respond({'error': refused.message, 'code': refused.code}, refused.status)
             return None
@@ -1057,7 +1056,8 @@ class Handler(BaseHTTPRequestHandler):
         main agent's level, as ever), or a caller with the gateway's key. None after answering the refusal."""
         if self.owner():
             return live.OWNER
-        return agent_levels.Agent.named('main') if from_the_box(self.client_address[0]) else self.caller()
+        keyless = not self.headers.get('X-Wizard-Grant') and from_the_box(self.client_address[0])
+        return agent_levels.Agent.named('main') if keyless else self.caller()
 
     def owner(self, write=False, switch=False):
         """True for the owner's own Calendar page in the Wizard shell; never for agents (box-local hosts, bearer, no login).
@@ -1284,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 return self.respond(LOCAL.export_ics().encode(), mime='text/calendar; charset=utf-8')
         if path == '/api/live':
-            return self.respond(LIVE.status() if LIVE is not None else {'sources': [], 'connected': False, 'needs_attention': []})
+            return self.respond(LIVE.status(who) if LIVE is not None else {'sources': [], 'connected': False, 'needs_attention': []})
         if path == '/api/export':
             return self.respond(read())
         if path == '/api/sources':

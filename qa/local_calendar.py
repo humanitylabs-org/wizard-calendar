@@ -216,9 +216,9 @@ try:
     err, out = box.tool('local_calendar_delete', {'id': piano[3]['live']['id']})
     assert not err, out
     assert [e['title'] for e in box.events()['events'] if e['title'].startswith('Piano')] == ['Piano lesson', 'Piano (recital)', 'Piano lesson']
-    err, out = box.tool('calendar_events')
+    err, out = box.tool('local_calendar_list', {'from': '2026-11-01', 'to': '2026-12-01'})  # calendar_events reads around today
     assert not err and any(e['title'] == 'Piano (recital)' for e in out['events']), out
-    checks.append('agent at Can edit: creates a repeating event (shown "by your agent"), changes one repeat, deletes one; calendar_events includes them')
+    checks.append('agent at Can edit: creates a repeating event (shown "by your agent"), changes one repeat, deletes one; its own list has them')
 
     status, out = box.call('POST', '/api/local/agent-access', {'level': 'no_access'})
     assert status == 200
@@ -239,8 +239,9 @@ import hashlib  # noqa: E402
 grants.write_text(json.dumps({'incoming': [{'from': 'host:agent-service', 'sha256': hashlib.sha256(key.encode()).hexdigest()}], 'enforce': True}))
 box = Box(data, grants)
 try:
-    err, out = box.tool('local_calendar_create', {'title': 'No grant', 'start': '2026-11-21'})
-    assert err and out['error']['code'] == 'grant_required', out
+    status, out = box.call('POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+        'name': 'local_calendar_create', 'arguments': {'title': 'No grant', 'start': '2026-11-21'}}})
+    assert status == 401 and out['code'] == 'gateway_grant_required', out
     err, out = box.tool('local_calendar_create', {'title': 'Through the gateway', 'start': '2026-11-21'}, headers={'X-Wizard-Grant': key})
     assert not err, out
     checks.append('with enforce on, an agent write without the gateway\'s grant is refused; with it, it works')

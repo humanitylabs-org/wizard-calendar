@@ -92,6 +92,7 @@ def main():
         check('the gateway gets an answer', status == 200 and not value['result']['isError'])
         check('an older source never gets the grant with an agent', {c[1:] for c in old.calls if c[1]} == {('helper', None, '12')})
         check('a newer one gets the agent vouched for', {c[1:] for c in new.calls if c[1]} == {('helper', 'grant-microsoft-0123456789', '12')})
+        check('live status is asked for that agent too', send('/api/live', Grant=KEY, Agent='second')[0] == 200 and {c[1] for s in (old, new) for c in s.calls[-1:]} == {'second'})
         check('the page on the box itself still loads', send('/api/events?from=2026-11-01&to=2026-11-30')[0] == 200)
         grants(row=False)
         check('a box whose gateway row is not written yet keeps its tools', send('/mcp', EVENTS, Agent='anything')[0] == 200)
