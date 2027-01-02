@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Wizard Calendar API",
-    "version": "0.3.61"
+    "version": "0.3.62"
   },
   "paths": {
     "/healthz": {
