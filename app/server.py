@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import ipaddress
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ import os
 import re
 import secrets
 import sys
+import socket
 import tempfile
 import threading
 import time
@@ -20,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
+import agent_levels
 import connected
 import dav
 import ical_feed
@@ -371,6 +374,32 @@ def gateway_ok(headers):
     digest = hashlib.sha256(grant.encode()).hexdigest()
     rows = doc.get('incoming') if isinstance(doc.get('incoming'), list) else []
     return bool(grant) and any(isinstance(r, dict) and hmac.compare_digest(str(r.get('sha256') or ''), digest) for r in rows)
+
+
+CALLERS = agent_levels.Grants(GRANTS_FILE)
+AGENT_SERVICE = 'wizard-agent-service'
+
+
+def from_the_box(peer):
+    """True for a connection from the box itself (loopback, or the host's own address on one of this container's networks:
+    the published port) or from the Agent Service, which opens this page at the box's own address after it checked the
+    owner. Another container on the app network is neither, whatever Host it sends."""
+    try:
+        peer = ipaddress.ip_address(peer)
+        return peer.is_loopback or _is_host(peer) or str(peer) in socket.gethostbyname_ex(AGENT_SERVICE)[2]
+    except (ValueError, OSError):
+        return False
+
+
+def _is_host(peer):
+    """The host's own address on a Docker network: its first one, and the default gateway."""
+    try:
+        rows = [line.split() for line in Path('/proc/net/route').read_text().splitlines()[1:]]
+    except OSError:
+        return False
+    number = lambda text: int.from_bytes(bytes.fromhex(text)[::-1], 'big')
+    hosts = {number(r[2]) for r in rows if number(r[1]) == 0} | {number(r[1]) + 1 for r in rows if number(r[1])}
+    return peer.version == 4 and int(peer) in hosts
 
 
 def empty():
@@ -1012,6 +1041,24 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def caller(self):
+        """The agent the gateway names with its key, or None after answering the refusal (wizard-os#2076)."""
+        try:
+            found = CALLERS.resolve(self.headers)
+            if found.startswith('app:'):
+                raise agent_levels.Refused(403, 'agents_only', 'Calendar answers agents here, not other apps.')
+            return found
+        except agent_levels.Refused as refused:
+            self.respond({'error': refused.message, 'code': refused.code}, refused.status)
+            return None
+
+    def reader(self):
+        """Who reads or changes the calendar outside /mcp: the owner's page, the page or a script on the box itself (the
+        main agent's level, as ever), or a caller with the gateway's key. None after answering the refusal."""
+        if self.owner():
+            return live.OWNER
+        return agent_levels.Agent.named('main') if from_the_box(self.client_address[0]) else self.caller()
+
     def owner(self, write=False, switch=False):
         """True for the owner's own Calendar page in the Wizard shell; never for agents (box-local hosts, bearer, no login).
         switch=True (wizard.app-switches/1): `X-Wizard-Switch: 1` stands in for the page header, so the Tracker card and
@@ -1178,9 +1225,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self.owner():
                 return self.respond({'error': 'Only your own Calendar page can see its settings.', 'code': 'owner_only'}, 403)
             return self.respond(prefs_doc())
+        who = self.reader() if path in ('/api/events', '/api/live', '/api/export', '/api/sources') else ''
+        if who is None:
+            return None
         if path == '/api/events':
             query = dict(item.split('=', 1) for item in urlsplit(self.path).query.split('&') if '=' in item)
-            owner = self.owner()
+            owner = who == live.OWNER
             if owner:
                 REMINDERS.set_base(self.base_url() + '/')  # where a reminder's tap opens Calendar (https only)
             # The owner's page answers at once from the last read (issue 108); wait=1 is its follow-up for the new
@@ -1189,7 +1239,7 @@ class Handler(BaseHTTPRequestHandler):
             if fresh:
                 forget_reads()
             try:
-                return self.respond(view(query.get('from'), query.get('to'), live.OWNER if owner else None,
+                return self.respond(view(query.get('from'), query.get('to'), who,
                                          wait=not owner or fresh or query.get('wait') == '1'))
             except live.LiveError as exc:
                 return self.respond({'error': exc.message, 'code': exc.code}, exc.status)
@@ -1311,6 +1361,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.local_post(path)
         if path not in allowed:
             return self.respond({'error': 'not_found'}, 404)
+        who = self.caller() if path == '/mcp' else self.reader()
+        if who is None:
+            return None
         try:
             size = int(self.headers.get('Content-Length', '0'))
             if size <= 0 or size > MAX_BYTES:
@@ -1319,7 +1372,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise ValueError('body must be an object')
             if path == '/mcp':
-                return self.mcp(body)
+                return self.mcp(body, who)
             if path == '/api/sources':
                 return self.respond({'ok': True, 'source': add_ical_source(body.get('name'), body.get('url'))})
             if path == '/api/sources/remove':
@@ -1489,7 +1542,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return answer({'error': {'code': 'storage_failure', 'message': 'Calendar could not save that.'}}, True)
 
-    def mcp(self, request):
+    def mcp(self, request, who):
         method, request_id = request.get('method'), request.get('id')
         if method == 'notifications/initialized':
             return self.respond({}, 202)
@@ -1504,9 +1557,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == 'tools/call' and isinstance(request.get('params'), dict) and request['params'].get('name') in LOCAL_TOOL_NAMES:
             result = self.local_tool(request['params'].get('name'), request['params'].get('arguments'))
         elif method == 'tools/call' and isinstance(request.get('params'), dict) and request['params'].get('name') == 'calendar_events':
-            # An agent: Calendar passes its name on and never its own grant, so the sources apply the owner's agent level.
+            # An agent the gateway named: Calendar passes it on and the sources apply the owner's agent level.
             # At No access (in any connected source) the agent gets nothing, iCal links and snapshot included.
-            seen = view(caller=live.agent(self.headers.get('X-Wizard-Agent')))
+            seen = view(caller=who)
             if any(a.get('level') == 'no_access' for a in seen.get('agentAccess') or []):
                 refused = {'error': {'code': 'agent_access_denied', 'message': 'Agent access to the calendar is No access. '
                                      'The owner changes it in Calendar > Settings > Agent access.'}}

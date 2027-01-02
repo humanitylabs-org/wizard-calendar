@@ -4,6 +4,7 @@ and a real Calendar server process pointed at them. Nothing talks to Google, Mic
 
 python3 qa/live.py
 """
+import hashlib
 import json
 import os
 import socket
@@ -171,7 +172,7 @@ def main():
         check('guests are plain text', ev['google-2']['guests'] == 'Anna')
         check('an agent-made event says so (issue 29)', ev['google-3']['live']['by_agent'] is True and ev['google-1']['live']['by_agent'] is False)
         listed = [c for c in g.calls if c[0] == 'calendar_list_events'][-1]
-        check('asks the source for the window', listed[1]['time_min'] == '2026-10-12T00:00:00Z' and listed[1]['time_max'] == '2026-12-21T00:00:00Z' and listed[2] == 'wizard-calendar')
+        check('asks the source for the window', listed[1]['time_min'] == '2026-10-12T00:00:00Z' and listed[1]['time_max'] == '2026-12-21T00:00:00Z' and listed[2] == 'main')
         status, _ = req('/api/events?from=2026-12-21&to=2026-10-12')
         check('bad range refused', status == 400)
         status, mcp = req('/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'calendar_events'}})
@@ -179,8 +180,9 @@ def main():
         status, tools = req('/mcp', {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
         check('agent has no write tool for Google/Microsoft (only this Wizard\'s calendar and time zone tools)', [t['name'] for t in tools['result']['tools'] if not t['name'].startswith('local_calendar_')] == ['calendar_events', 'calendar_time_zone'])
 
-        status, mcp = req('/mcp', {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'calendar_events'}}, {'X-Wizard-Agent': 'helper'})
-        check('agent name passed on, never a grant', [c for c in g.calls if c[0] == 'calendar_list_events'][-1][2:] == ('helper', None))
+        grants.write_text(json.dumps({'incoming': [{'from': 'host:agent-service', 'sha256': hashlib.sha256(b'gateway-key-0123456789').hexdigest()}]}))
+        status, mcp = req('/mcp', {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'calendar_events'}}, {'X-Wizard-Agent': 'helper', 'X-Wizard-Grant': 'gateway-key-0123456789'})
+        check('agent name passed on, without a grant for the source no claim to one', [c for c in g.calls if c[0] == 'calendar_list_events'][-1][2:] == ('helper', None))
         check('agents see no suggestions', json.loads(mcp['result']['content'][0]['text'])['suggestions'] == [])
 
         body = {'account': 'live:microsoft:me@outlook.com', 'title': 'Dentist', 'start': '2026-11-05T10:00', 'end': '2026-11-05T11:00', 'time_zone': 'Asia/Bangkok', 'location': 'Soi 24'}

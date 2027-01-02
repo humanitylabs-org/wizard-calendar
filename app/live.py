@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+import agent_levels
 from fresh import Fresh
 
 DEFAULT_SOURCES = 'google=http://wizard-google:18812,microsoft=http://wizard-microsoft:18814'
@@ -30,22 +31,15 @@ DATETIME = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d
 EMAIL = re.compile(r'^[^@\s<>,;"]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,}$')
 RESPONSES = ('accepted', 'declined', 'tentative')
 OWNER = 'owner'
-AGENT_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
 SUGGESTION_ID = re.compile(r'sg_[0-9a-f]{16}')
-OLD_SOURCE = ('agent_access_denied', 'agent_approve_refused')
+OLD_SOURCE = ('agent_access_denied', 'agent_approve_refused', agent_levels.KEY_REFUSED)
 READS = ('/v1/status', '/v1/calendar_list_events')
 
 
-def agent(name):
-    """The caller for a request made by an agent through Calendar's MCP. The source applies the owner's agent level."""
-    name = str(name or 'main').strip().lower()
-    return 'agent:' + (name if AGENT_NAME.fullmatch(name) else 'main')
-
-
 class Grants:
-    """Calendar's App Manager grants (`outgoing: {<app id>: <token>}` in $WIZARD_GRANTS_FILE). Calendar shows a source
-    app its grant only for requests made by the owner's signed-in screen, so the source can tell the owner's own
-    changes and Approve taps apart from an agent (wizard-google / wizard-microsoft `agent_access.py`). Never logged."""
+    """Calendar's App Manager grants (`outgoing: {<app id>: <token>}` in $WIZARD_GRANTS_FILE). Shown to a source
+    app alone it means the owner's own change or Approve tap in Calendar; with an agent's name it passes on an agent the
+    gateway named to Calendar (agent_levels.py). Never logged."""
 
     def __init__(self, path):
         self.path = path
@@ -93,21 +87,24 @@ class Source:
     def __init__(self, sid, base, timeout=30, grants=None):
         self.id, self.base, self.timeout = sid, base, timeout
         self.grants = grants
+        self.relay = agent_levels.Relay(lambda who: self._send('GET', '/v1/status', None, who))
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(self, method, path, body=None, caller=None):
-        data = json.dumps(body).encode() if body is not None else None
-        headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
-        grant = self.grants.token(APPS[self.id]) if caller == OWNER and self.grants else None
+        caller = caller or agent_levels.Agent.named('main')
+        grant = self.grants.token(APPS[self.id]) if self.grants else None
         if caller == OWNER and not grant and not path.endswith(READS):
             # Without its grant Calendar would look like an agent: the owner's change would only be suggested.
             raise LiveError(403, 'owner_not_recognised', f'Calendar can\'t prove it is you to the {NAMES[self.id]} app yet. '
                             'Update Calendar from the App Store, then try again.')
-        if grant:
-            headers['X-Wizard-Grant'] = grant  # the owner's own tap in Calendar
-        else:
-            # An agent (through Calendar's MCP) or Calendar without a grant: the source applies the owner's agent level.
-            headers['X-Wizard-Agent'] = caller.split(':', 1)[-1] if caller and caller != OWNER else 'wizard-calendar'
+        send = lambda who: self._send(method, path, body, who, caller)
+        if caller == OWNER:  # reads without a grant: Calendar is an unknown caller, held to the agents' level
+            return send({'X-Wizard-Grant': grant} if grant else {'X-Wizard-Agent': 'wizard-calendar'})
+        return self.relay.send(caller, grant, send)
+
+    def _send(self, method, path, body, who, caller=None):
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {'Accept': 'application/json', 'Content-Type': 'application/json', **who}
         request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
