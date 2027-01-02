@@ -1546,6 +1546,14 @@
   $('[data-sheet]').addEventListener('touchstart', (e) => { gy = e.target.closest('.sh-top') ? e.touches[0].clientY : null; }, { passive: true });
   $('[data-sheet]').addEventListener('touchend', (e) => { if (gy != null && e.changedTouches[0].clientY - gy > 60) closeSheet(); gy = null; }, { passive: true });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && sheetOpen) closeSheet(); });
+  // The field you type in stays in sight (issue 147): when the keyboard opens the window shrinks under it, and with the
+  // keyboard already up the next field may sit under the button row or Wizard's bar. app.css's scroll-padding says how far.
+  const showField = () => requestAnimationFrame(() => {
+    const f = document.activeElement;
+    if (sheetOpen && f?.matches('input, textarea') && f.closest('[data-sheet]')) f.scrollIntoView({ block: 'nearest' });
+  });
+  window.addEventListener('resize', showField);
+  $('[data-sheet]').addEventListener('focusin', () => { if (matchMedia('(pointer: coarse)').matches) showField(); }); // never under a mouse button
 
   // Horizontal swipe on the grid changes month.
   let sx = null, sy = null;
