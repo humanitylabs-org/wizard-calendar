@@ -1,9 +1,9 @@
 // Settings > Time zone (issue 139) in a real browser, on a phone and in a wide and a narrow desktop window.
-//   PORT=28140 SWITCHES_ON=time-zone WIZARD_CORE_DIR=<wizard-ux>/web/core python3 qa/live_fake.py
-//   CALENDAR_LIVE_URL=http://127.0.0.1:28140 [CALENDAR_OFF_URL=<one without the switch>] [SHOTS_DIR=<dir>] node qa/time_zone.cjs
+//   PORT=28140 WIZARD_CORE_DIR=<wizard-ux>/web/core python3 qa/live_fake.py
+//   CALENDAR_LIVE_URL=http://127.0.0.1:28140 [SHOTS_DIR=<dir>] node qa/time_zone.cjs
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
-const ON = process.env.CALENDAR_LIVE_URL, OFF = process.env.CALENDAR_OFF_URL, SHOTS = process.env.SHOTS_DIR;
+const ON = process.env.CALENDAR_LIVE_URL, SHOTS = process.env.SHOTS_DIR;
 const BKK = 'Asia/Bangkok', NYC = 'America/New_York';
 const dayIn = (zone) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date());
 
@@ -48,12 +48,6 @@ const dayIn = (zone) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).for
       assert.match(await note.textContent(), /^It is /);
       assert.deepEqual(page.errors, []);
       await page.close();
-    }
-    if (OFF) {
-      const page = await open(OFF, 412, 860);
-      await settings(page);
-      assert.equal(await page.locator('[data-time-zone]').count(), 0, 'switch off: no picker');
-      if (SHOTS) { await page.waitForTimeout(600); await page.screenshot({ path: `${SHOTS}/before.png` }); }
     }
     console.log('time zone picker ok');
   } finally { await browser.close(); }

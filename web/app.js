@@ -1255,7 +1255,7 @@
   }
   // Settings > Time zone (issue 139): the one zone the whole Wizard uses, saved by the box; here it counts at once.
   const zoneNote = () => `It is ${fmtT(new Date().toISOString())} there now. Your whole Wizard uses this time zone: Calendar, reminders, daily jobs and reports.`;
-  const timeZoneBox = () => switchOn('time-zone') ? `<h3 class="wcs-h">Time zone</h3><label class="field">Your time zone<select data-time-zone aria-label="Time zone"${!doc || savedAt ? ' disabled' : ''}>${zoneOpts(TZ, ['UTC'])}</select></label><p class="note" data-time-zone-note role="status">${esc(zoneNote())}</p>` : '';
+  const timeZoneBox = () => `<h3 class="wcs-h">Time zone</h3><label class="field">Your time zone<select data-time-zone aria-label="Time zone"${!doc || savedAt ? ' disabled' : ''}>${zoneOpts(TZ, ['UTC'])}</select></label><p class="note" data-time-zone-note role="status">${esc(zoneNote())}</p>`;
   async function setTimeZone(selEl) {
     const note = $('[data-time-zone-note]'), onToday = sel === todayKey();
     selEl.disabled = true; note.textContent = 'Saving…';

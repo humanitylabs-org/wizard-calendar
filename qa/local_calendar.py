@@ -183,7 +183,7 @@ try:
     checks.append('.ics export (owner only) imports into another Wizard as the very same events')
 
     # ---- agents ----
-    assert set(box.tools()) == {'calendar_events', 'local_calendar_list', 'local_calendar_create', 'local_calendar_update', 'local_calendar_delete'}
+    assert set(box.tools()) == {'calendar_events', 'local_calendar_list', 'local_calendar_create', 'local_calendar_update', 'local_calendar_delete', 'calendar_time_zone'}
     err, out = box.tool('local_calendar_list', {'from': '2026-11-01', 'to': '2026-11-30'})
     assert not err and any(e['title'] == 'Dentist' for e in out['events']), out
     err, out = box.tool('local_calendar_create', {'title': 'Agent call', 'start': '2026-11-20T15:00'})

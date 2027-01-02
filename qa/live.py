@@ -177,7 +177,7 @@ def main():
         status, mcp = req('/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'calendar_events'}})
         check('agent reads live events (read only)', 'Standup' in mcp['result']['content'][0]['text'])
         status, tools = req('/mcp', {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
-        check('agent has no write tool for Google/Microsoft (only this Wizard\'s calendar tools)', [t['name'] for t in tools['result']['tools'] if not t['name'].startswith('local_calendar_')] == ['calendar_events'])
+        check('agent has no write tool for Google/Microsoft (only this Wizard\'s calendar and time zone tools)', [t['name'] for t in tools['result']['tools'] if not t['name'].startswith('local_calendar_')] == ['calendar_events', 'calendar_time_zone'])
 
         status, mcp = req('/mcp', {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'calendar_events'}}, {'X-Wizard-Agent': 'helper'})
         check('agent name passed on, never a grant', [c for c in g.calls if c[0] == 'calendar_list_events'][-1][2:] == ('helper', None))

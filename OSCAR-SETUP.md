@@ -145,7 +145,7 @@ Runtime environment:
 
 - `PORT` (8799) and `BIND` (127.0.0.1 outside Compose).
 - `CALENDAR_TIMEZONE` (UTC): used only until the box has an owner time zone (`/wizard/owner-clock.json`) or one was picked
-  in Calendar > Settings > Time zone (switch `time-zone`).
+  in Calendar > Settings > Time zone.
 - `CALENDAR_AGENT_INBOX_TOKEN`: Calendar's own Agent Service app token, filled in by the App Manager; the picker saves the
   zone for the whole Wizard with it. Without it (no Wizard) the pick counts in Calendar only.
 - `ICAL_SYNC_INTERVAL` in seconds (900; set 0 only for isolated tests).
